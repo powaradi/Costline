@@ -1,8 +1,27 @@
+import multer from 'multer';
 import { ZodError } from 'zod';
 import { env } from '../config/env.js';
 import { AppError } from '../utils/app-error.js';
 
 export function errorHandler(err, _req, res, _next) {
+  if (err instanceof multer.MulterError) {
+    if (err.code === 'LIMIT_FILE_SIZE') {
+      return res.status(400).json({
+        error: {
+          code: 'FILE_TOO_LARGE',
+          message: 'Uploaded file exceeds the 2 MB size limit',
+        },
+      });
+    }
+
+    return res.status(400).json({
+      error: {
+        code: 'UPLOAD_ERROR',
+        message: err.message,
+      },
+    });
+  }
+
   if (err instanceof AppError) {
     return res.status(err.statusCode).json({
       error: {
@@ -51,7 +70,9 @@ export function errorHandler(err, _req, res, _next) {
   }
 
   if (err?.code === 11000) {
-    const fields = err.keyValue ? Object.keys(err.keyValue) : [];
+    const fields = err.keyValue
+      ? Object.keys(err.keyValue).filter((field) => field !== 'workspace')
+      : [];
     let message = 'Duplicate value violates unique constraint';
     if (fields.includes('email')) {
       message = 'Email is already registered';

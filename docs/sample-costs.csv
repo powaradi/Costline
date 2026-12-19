@@ -1,0 +1,5 @@
+date,provider,service,project,environment,amount,notes
+2026-12-01,AWS,EC2,Core API,prod,1450.50,Web cluster instances
+2026-12-02,gcp,Cloud Run,Analytics,STAGING,320.00,Staging worker
+2026-12-03,Azure,Blob Storage,Core API,dev,85.25,Artifact backups
+2026-12-04,Other,Cloudflare CDN,Core API,prod,240.00,Edge bandwidth

@@ -1,3 +1,4 @@
+import { CostEntry } from '../models/cost-entry.js';
 import { Project } from '../models/project.js';
 import { AppError } from '../utils/app-error.js';
 import { buildPaginationMeta } from '../utils/pagination.js';
@@ -13,9 +14,9 @@ function formatProject(project) {
   };
 }
 
-// Stub for B1: B2 replaces this with a CostEntry.exists({ workspace, project }) check.
-export async function projectHasCosts(_workspaceId, _projectId) {
-  return false;
+export async function projectHasCosts(workspaceId, projectId) {
+  const existing = await CostEntry.exists({ workspace: workspaceId, project: projectId });
+  return Boolean(existing);
 }
 
 export async function listProjects(workspaceId, { page, limit, skip }) {

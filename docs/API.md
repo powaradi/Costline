@@ -7,6 +7,8 @@ Base URL: `http://localhost:5000/api/v1`
 - **Authentication**: JWT stored in an `httpOnly`, `sameSite=lax` cookie named `token` (7-day expiry).
 - **Success Response**: `{ "data": ..., "meta": ... }` (`meta` included on paginated lists).
 - **Error Response**: `{ "error": { "code": "...", "message": "...", "details": ... } }`.
+- **Money Rule**: Amounts are accepted and returned in decimal rupees (up to 2 decimal places, non-negative) and stored internally as integer paise.
+- **Dates**: All dates use strict `YYYY-MM-DD` UTC format. Cost entry dates cannot be later than tomorrow (evaluated in UTC).
 - **Pagination**: `?page=1&limit=20` (default `page=1`, `limit=20`, max `limit=100`).
 - **Rate Limiting**: `POST /auth/login` and `POST /auth/register` allow 10 requests per minute per IP (`429 RATE_LIMIT_EXCEEDED`).
 
@@ -195,10 +197,128 @@ curl -i -b cookies.txt -X PUT http://localhost:5000/api/v1/projects/6610a1b2c3d4
 ---
 
 ### `DELETE /projects/:id`
-Delete a project in the current workspace. Requires `admin`. Checks `projectHasCosts` before deleting (returns `409 PROJECT_HAS_COSTS` once cost entries are implemented in B2).
+Delete a project in the current workspace. Requires `admin`. Returns `409 PROJECT_HAS_COSTS` if the project has any cost entries.
 
 ```bash
 curl -i -b cookies.txt -X DELETE http://localhost:5000/api/v1/projects/6610a1b2c3d4e5f600000010
 ```
 
 **Responses**: `200 OK`, `401 UNAUTHORIZED`, `403 FORBIDDEN`, `404 NOT_FOUND`, `409 PROJECT_HAS_COSTS`, `422 VALIDATION_ERROR`.
+
+---
+
+## Cost Entries
+
+All `/costs` endpoints require authentication (`admin` or `member`) and are strictly scoped to the caller's workspace.
+
+### `GET /costs`
+List cost entries with filtering, sorting, and pagination. `meta.totalAmount` returns the sum in decimal rupees across the **entire filtered set** (not just the current page).
+
+Query parameters: `from` (`YYYY-MM-DD`), `to` (`YYYY-MM-DD`), `project` (ObjectId), `provider` (`AWS|GCP|Azure|Other`), `service`, `environment` (`prod|staging|dev`), `q` (text match on `service` or `notes`), `sort` (`date`, `-date`, `amount`, `-amount`; default `-date`), `page`, `limit`.
+
+```bash
+curl -i -b cookies.txt "http://localhost:5000/api/v1/costs?provider=AWS&environment=prod&sort=-date&page=1&limit=20"
+```
+
+**Responses**: `200 OK`, `401 UNAUTHORIZED`, `422 VALIDATION_ERROR`.
+
+---
+
+### `POST /costs`
+Create a manual cost entry. The referenced `project` must belong to the caller's workspace, `date` cannot be later than tomorrow (UTC), and `amount` is non-negative decimal rupees with at most 2 decimal places.
+
+```bash
+curl -i -b cookies.txt -X POST http://localhost:5000/api/v1/costs \
+  -H "Content-Type: application/json" \
+  -d '{
+    "project": "6610a1b2c3d4e5f600000010",
+    "provider": "AWS",
+    "service": "EC2",
+    "environment": "prod",
+    "date": "2026-12-01",
+    "amount": 1847.85,
+    "notes": "Web cluster instances"
+  }'
+```
+
+**Responses**: `201 Created`, `401 UNAUTHORIZED`, `404 NOT_FOUND` (project not in workspace), `422 VALIDATION_ERROR`.
+
+---
+
+### `GET /costs/:id`
+Get a single cost entry in the current workspace.
+
+```bash
+curl -i -b cookies.txt http://localhost:5000/api/v1/costs/6610a1b2c3d4e5f600000020
+```
+
+**Responses**: `200 OK`, `401 UNAUTHORIZED`, `404 NOT_FOUND`, `422 VALIDATION_ERROR`.
+
+---
+
+### `PUT /costs/:id`
+Update a cost entry in the current workspace.
+
+```bash
+curl -i -b cookies.txt -X PUT http://localhost:5000/api/v1/costs/6610a1b2c3d4e5f600000020 \
+  -H "Content-Type: application/json" \
+  -d '{
+    "amount": 925.50,
+    "notes": "Resized instance type"
+  }'
+```
+
+**Responses**: `200 OK`, `401 UNAUTHORIZED`, `404 NOT_FOUND`, `422 VALIDATION_ERROR`.
+
+---
+
+### `DELETE /costs/:id`
+Delete a cost entry in the current workspace.
+
+```bash
+curl -i -b cookies.txt -X DELETE http://localhost:5000/api/v1/costs/6610a1b2c3d4e5f600000020
+```
+
+**Responses**: `200 OK`, `401 UNAUTHORIZED`, `404 NOT_FOUND`, `422 VALIDATION_ERROR`.
+
+---
+
+### `GET /costs/import/template`
+Download a sample CSV file with the required headers (`date,provider,service,project,environment,amount,notes`).
+
+```bash
+curl -i -b cookies.txt http://localhost:5000/api/v1/costs/import/template
+```
+
+**Response**: `200 OK` (`text/csv`).
+
+---
+
+### `POST /costs/import`
+Bulk-import cost entries from a `.csv` file uploaded in multipart field `file` (max 2 MB, max 5000 rows).
+
+- **Required headers**: `date`, `provider`, `service`, `project`, `environment`, `amount` (optional: `notes`). Missing headers return `400 INVALID_CSV_HEADERS` listing the missing headers.
+- **Query flags**:
+  - `dryRun=true|false` (default `false`): validates every row without writing any projects or cost entries.
+  - `createMissingProjects=true|false` (default `false`): automatically creates missing workspace projects (`admin` only; `403 FORBIDDEN` for `member`).
+- **Partial import behaviour**: Every row is validated with the same Zod rules as manual entry (with case-insensitive `provider` and `environment` normalization). Row numbers start at `2` (since row `1` is the CSV header). During a real import (`dryRun=false`), valid rows are inserted with `insertMany({ ordered: false })` and invalid rows are skipped and returned in `errors`.
+
+```bash
+curl -i -b cookies.txt -X POST "http://localhost:5000/api/v1/costs/import?dryRun=false&createMissingProjects=true" \
+  -F "file=@docs/sample-costs.csv"
+```
+
+**Response (`200 OK`)**
+```json
+{
+  "data": {
+    "totalRows": 4,
+    "valid": 4,
+    "invalid": 0,
+    "imported": 4,
+    "errors": []
+  }
+}
+```
+
+**Error Responses**: `400 MISSING_FILE` / `INVALID_FILE_TYPE` / `FILE_TOO_LARGE` / `INVALID_CSV_HEADERS` / `TOO_MANY_ROWS`, `401 UNAUTHORIZED`, `403 FORBIDDEN`, `422 VALIDATION_ERROR`.

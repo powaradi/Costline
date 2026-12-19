@@ -78,6 +78,10 @@ export async function loginUser({ email, password }) {
     throw new AppError(401, 'INVALID_CREDENTIALS', 'Invalid email or password');
   }
 
+  if (!user.workspace) {
+    throw new AppError(401, 'UNAUTHORIZED', 'Workspace no longer exists');
+  }
+
   const token = signAuthToken({
     userId: user._id.toString(),
     workspaceId: user.workspace._id.toString(),

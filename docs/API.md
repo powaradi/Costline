@@ -322,3 +322,234 @@ curl -i -b cookies.txt -X POST "http://localhost:5000/api/v1/costs/import?dryRun
 ```
 
 **Error Responses**: `400 MISSING_FILE` / `INVALID_FILE_TYPE` / `FILE_TOO_LARGE` / `INVALID_CSV_HEADERS` / `TOO_MANY_ROWS`, `401 UNAUTHORIZED`, `403 FORBIDDEN`, `422 VALIDATION_ERROR`.
+
+---
+
+## Budgets
+
+### `GET /budgets`
+List all workspace projects for a month (`?month=YYYY-MM`, default current UTC month) with budget, spent, `burnPercent`, and `status` (`ok` `< 80`, `warning` `80..99.99`, `over` `>= 100`).
+
+```bash
+curl -i -b cookies.txt "http://localhost:5000/api/v1/budgets?month=2026-12"
+```
+
+**Response (`200 OK`)**
+```json
+{
+  "data": [
+    {
+      "id": "6610a1b2c3d4e5f600000030",
+      "project": { "id": "6610a1b2c3d4e5f600000010", "name": "web-app", "description": "" },
+      "month": "2026-12",
+      "budget": 25000,
+      "spent": 22500,
+      "burnPercent": 90,
+      "status": "warning"
+    }
+  ]
+}
+```
+
+### `PUT /budgets`
+Upsert a monthly budget for a workspace project (Admin only). Re-evaluates budget alerts.
+
+```bash
+curl -i -b cookies.txt -X PUT http://localhost:5000/api/v1/budgets \
+  -H "Content-Type: application/json" \
+  -d '{ "project": "6610a1b2c3d4e5f600000010", "month": "2026-12", "amount": 25000 }'
+```
+
+**Responses**: `200 OK`, `401 UNAUTHORIZED`, `403 FORBIDDEN`, `404 NOT_FOUND`, `422 VALIDATION_ERROR`.
+
+### `DELETE /budgets/:id`
+Delete a budget in the current workspace (Admin only).
+
+```bash
+curl -i -b cookies.txt -X DELETE http://localhost:5000/api/v1/budgets/6610a1b2c3d4e5f600000030
+```
+
+**Responses**: `200 OK`, `401 UNAUTHORIZED`, `403 FORBIDDEN`, `404 NOT_FOUND`, `422 VALIDATION_ERROR`.
+
+---
+
+## Analytics
+
+### `GET /analytics/summary`
+Returns month-to-date spend, same-period previous month spend, percentage change, forecast, total budget, burn percentage, and top project (`?month=YYYY-MM`).
+
+```bash
+curl -i -b cookies.txt "http://localhost:5000/api/v1/analytics/summary?month=2026-12"
+```
+
+**Response (`200 OK`)**
+```json
+{
+  "data": {
+    "month": "2026-12",
+    "monthToDate": 45200.5,
+    "previousMonthSamePeriod": 38900.0,
+    "changePercent": 16.2,
+    "forecast": 73748.18,
+    "totalBudget": 60000,
+    "burnPercent": 75.33,
+    "topProject": { "id": "6610a1b2c3d4e5f600000010", "name": "web-app", "amount": 22500 }
+  }
+}
+```
+
+### `GET /analytics/trend`
+Returns monthly totals for the last `months` months (`?months=6&month=YYYY-MM`, zero-filled) and daily totals for the selected month.
+
+```bash
+curl -i -b cookies.txt "http://localhost:5000/api/v1/analytics/trend?months=6&month=2026-12"
+```
+
+**Response (`200 OK`)**
+```json
+{
+  "data": {
+    "monthly": [{ "month": "2026-07", "totalAmount": 0 }, { "month": "2026-12", "totalAmount": 45200.5 }],
+    "daily": [{ "date": "2026-12-01", "totalAmount": 1450.5 }]
+  }
+}
+```
+
+### `GET /analytics/breakdown`
+Returns spend breakdown grouped by `by=provider|service|project|environment` with optional `?from=YYYY-MM-DD&to=YYYY-MM-DD`.
+
+```bash
+curl -i -b cookies.txt "http://localhost:5000/api/v1/analytics/breakdown?by=provider&from=2026-12-01&to=2026-12-31"
+```
+
+**Response (`200 OK`)**
+```json
+{
+  "data": [
+    { "key": "AWS", "label": "AWS", "totalAmount": 30000, "percent": 66.37 },
+    { "key": "GCP", "label": "GCP", "totalAmount": 15200.5, "percent": 33.63 }
+  ]
+}
+```
+
+### `GET /analytics/top-drivers`
+Returns top `(provider, service, project)` combinations for `?month=YYYY-MM&limit=5` with previous month comparison.
+
+```bash
+curl -i -b cookies.txt "http://localhost:5000/api/v1/analytics/top-drivers?month=2026-12&limit=5"
+```
+
+**Response (`200 OK`)**
+```json
+{
+  "data": [
+    {
+      "provider": "AWS",
+      "service": "EC2",
+      "project": { "id": "6610a1b2c3d4e5f600000010", "name": "web-app" },
+      "totalAmount": 18500,
+      "previousAmount": 16000,
+      "changePercent": 15.63
+    }
+  ]
+}
+```
+
+---
+
+## Alerts
+
+### `GET /alerts`
+List workspace alerts with optional `?status=open|acknowledged&type=budget_80|budget_100|spike&page=1&limit=20`.
+
+```bash
+curl -i -b cookies.txt "http://localhost:5000/api/v1/alerts?status=open"
+```
+
+### `GET /alerts/count`
+Returns the number of `open` alerts in the workspace.
+
+```bash
+curl -i -b cookies.txt http://localhost:5000/api/v1/alerts/count
+```
+
+**Response (`200 OK`)**
+```json
+{ "data": { "count": 3 } }
+```
+
+### `PATCH /alerts/:id/acknowledge`
+Marks an alert as `acknowledged`. Accessible to both `admin` and `member`.
+
+```bash
+curl -i -b cookies.txt -X PATCH http://localhost:5000/api/v1/alerts/6610a1b2c3d4e5f600000040/acknowledge
+```
+
+---
+
+## Savings
+
+### `GET /savings/summary`
+Returns total estimated monthly savings grouped by status (`open`, `inProgress`, `done`, `total`).
+
+```bash
+curl -i -b cookies.txt http://localhost:5000/api/v1/savings/summary
+```
+
+**Response (`200 OK`)**
+```json
+{
+  "data": { "open": 4250, "inProgress": 3100, "done": 1950, "total": 9300 }
+}
+```
+
+### `GET /savings` | `POST /savings` | `GET /savings/:id` | `PUT /savings/:id` | `DELETE /savings/:id`
+CRUD endpoints for workspace savings ideas (`status`: `open | in_progress | done`, optional `project`). Accessible to `admin` and `member`.
+
+```bash
+curl -i -b cookies.txt -X POST http://localhost:5000/api/v1/savings \
+  -H "Content-Type: application/json" \
+  -d '{ "title": "Rightsize RDS", "estimatedMonthlySaving": 1200.50, "status": "open" }'
+```
+
+---
+
+## Reports
+
+### `GET /reports/monthly.csv`
+Streams a downloadable CSV containing the monthly summary, per-project budget summary, and all cost entries for `?month=YYYY-MM`.
+
+```bash
+curl -i -b cookies.txt "http://localhost:5000/api/v1/reports/monthly.csv?month=2026-12"
+```
+
+---
+
+## Demo Data (Admin Only)
+
+### `POST /demo/seed`
+Seeds 3 deterministic projects (`web-app`, `data-pipeline`, `ml-experiments`), ~90 days of `source: 'demo'` cost entries (including a spike 10 days ago), current-month budgets, 3 savings ideas, and runs `alertsService.evaluate`.
+
+```bash
+curl -i -b cookies.txt -X POST http://localhost:5000/api/v1/demo/seed
+```
+
+**Response (`201 Created`)**
+```json
+{
+  "data": {
+    "projects": ["web-app", "data-pipeline", "ml-experiments"],
+    "entriesCreated": 271,
+    "budgetsCreated": 3,
+    "savingsCreated": 3,
+    "openAlerts": 4
+  }
+}
+```
+
+### `DELETE /demo/reset`
+Removes only `source: 'demo'` records while preserving all manual/CSV entries, projects, budgets, alerts, and savings.
+
+```bash
+curl -i -b cookies.txt -X DELETE http://localhost:5000/api/v1/demo/reset
+```

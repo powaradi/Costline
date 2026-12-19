@@ -17,6 +17,11 @@ const projectSchema = new mongoose.Schema(
       default: '',
       trim: true,
     },
+    source: {
+      type: String,
+      enum: ['manual', 'demo'],
+      default: 'manual',
+    },
   },
   {
     timestamps: true,

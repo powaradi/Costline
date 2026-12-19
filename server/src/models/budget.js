@@ -21,6 +21,7 @@ const budgetSchema = new mongoose.Schema(
       type: Number,
       required: true,
       min: 0,
+      max: Number.MAX_SAFE_INTEGER,
       validate: {
         validator: Number.isInteger,
         message: 'amountPaise must be an integer',

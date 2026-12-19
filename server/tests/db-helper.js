@@ -1,5 +1,6 @@
 import { MongoMemoryServer } from 'mongodb-memory-server';
 import mongoose from 'mongoose';
+import { CostEntry } from '../src/models/cost-entry.js';
 import { Project } from '../src/models/project.js';
 import { User } from '../src/models/user.js';
 import { Workspace } from '../src/models/workspace.js';
@@ -10,7 +11,7 @@ export async function connectTestDb() {
   mongoServer = await MongoMemoryServer.create();
   const uri = mongoServer.getUri();
   await mongoose.connect(uri);
-  await Promise.all([Workspace.init(), User.init(), Project.init()]);
+  await Promise.all([Workspace.init(), User.init(), Project.init(), CostEntry.init()]);
 }
 
 export async function clearTestDb() {

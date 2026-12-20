@@ -2,6 +2,7 @@ import { Router } from 'express';
 import * as costController from '../controllers/cost-controller.js';
 import { asyncHandler } from '../middleware/async-handler.js';
 import { requireAuth } from '../middleware/auth.js';
+import { heavyRateLimiter } from '../middleware/rate-limiter.js';
 import { uploadCsv } from '../middleware/upload.js';
 import { validate } from '../middleware/validate.js';
 import { objectIdParamSchema } from '../validators/common-validators.js';
@@ -19,6 +20,7 @@ router.use(requireAuth);
 router.get('/import/template', costController.getImportTemplate);
 router.post(
   '/import',
+  heavyRateLimiter,
   validate(importCostsQuerySchema, 'query'),
   costController.requireAdminForMissingProjects,
   uploadCsv,

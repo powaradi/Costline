@@ -1,0 +1,73 @@
+:root {
+  color-scheme: light;
+
+  /* Raw palette — Light */
+  --paper: #f1ebdd;
+  --paper-2: #e4dcc6;
+  --ink: #121826;
+  --cobalt: #2a4bd7;
+  --marigold: #f2b01e;
+  --pine: #1f6f5b;
+  --rose: #e5566d;
+  --cream: #fbf7ec;
+
+  /* Semantic tokens */
+  --bg: var(--paper);
+  --surface: var(--cream);
+  --surface-2: var(--paper-2);
+  --text: var(--ink);
+  --border: var(--ink);
+  --primary: var(--cobalt);
+  --accent: var(--marigold);
+  --success: var(--pine);
+  --danger: var(--rose);
+  --on-primary: var(--cream);
+  --on-accent: var(--ink);
+  --shadow-color: var(--ink);
+
+  /* Typography */
+  --font-display: 'Inter', system-ui, sans-serif;
+  --font-body: 'Lora', Georgia, serif;
+  --font-mono: 'IBM Plex Mono', ui-monospace, monospace;
+
+  /* Hard offset shadows (no blur) */
+  --shadow-hard: 4px 4px 0 0 var(--shadow-color);
+  --shadow-hard-lg: 6px 6px 0 0 var(--shadow-color);
+  --shadow-hard-sm: 3px 3px 0 0 var(--shadow-color);
+}
+
+[data-theme='dark'] {
+  color-scheme: dark;
+
+  /* Raw palette — Dark */
+  --night: #0f1420;
+  --surface-dark: #182033;
+  --surface-2-dark: #212b42;
+  --text-dark: #f1ebdd;
+  --cobalt-dark: #7b93ff;
+  --marigold: #f2b01e;
+  --pine-dark: #3fbf9b;
+  --rose-dark: #ff7f93;
+
+  /* Semantic tokens */
+  --bg: var(--night);
+  --surface: var(--surface-dark);
+  --surface-2: var(--surface-2-dark);
+  --text: var(--text-dark);
+  --border: var(--text-dark);
+  --primary: var(--cobalt-dark);
+  --accent: var(--marigold);
+  --success: var(--pine-dark);
+  --danger: var(--rose-dark);
+  --on-primary: #0f1420;
+  --on-accent: #121826;
+  --shadow-color: var(--primary);
+}
+
+@media (max-width: 767px) {
+  :root,
+  [data-theme='dark'] {
+    --shadow-hard: 3px 3px 0 0 var(--shadow-color);
+    --shadow-hard-lg: 4px 4px 0 0 var(--shadow-color);
+  }
+}

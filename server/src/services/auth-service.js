@@ -21,6 +21,7 @@ function formatUserResponse(user, workspaceDoc) {
     name: user.name,
     email: user.email,
     role: user.role,
+    mustChangePassword: Boolean(user.mustChangePassword),
     workspace,
     createdAt: user.createdAt,
     updatedAt: user.updatedAt,
@@ -59,6 +60,7 @@ export async function registerUser({ name, email, password, workspaceName }) {
     userId: user._id.toString(),
     workspaceId: workspace._id.toString(),
     role: user.role,
+    tokenVersion: user.tokenVersion ?? 0,
   });
 
   return {
@@ -86,12 +88,17 @@ export async function loginUser({ email, password }) {
     userId: user._id.toString(),
     workspaceId: user.workspace._id.toString(),
     role: user.role,
+    tokenVersion: user.tokenVersion ?? 0,
   });
 
   return {
     token,
     user: formatUserResponse(user, user.workspace),
   };
+}
+
+export async function revokeUserTokens(userId) {
+  await User.updateOne({ _id: userId }, { $inc: { tokenVersion: 1 } });
 }
 
 export async function getCurrentUser(userId) {

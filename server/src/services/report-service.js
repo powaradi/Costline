@@ -6,6 +6,15 @@ import { paiseToRupees } from '../utils/money.js';
 import * as analyticsService from './analytics.js';
 import * as budgetService from './budget-service.js';
 
+function sanitizeCsvCell(value) {
+  if (value === null || value === undefined) {
+    return '';
+  }
+  const str = String(value);
+  // Prefix leading spreadsheet formula characters to prevent CSV formula injection
+  return /^[=+\-@\t\r]/.test(str) ? `'${str}` : str;
+}
+
 async function writeChunk(writable, chunk) {
   if (writable.destroyed || writable.writableEnded) {
     return false;
@@ -26,7 +35,7 @@ export async function streamMonthlyCsv(workspaceId, month, writable) {
   ]);
 
   const summaryBlock = Papa.unparse([
-    ['Month', summary.month],
+    ['Month', sanitizeCsvCell(summary.month)],
     ['Month-to-Date Spend (INR)', summary.monthToDate.toFixed(2)],
     ['Forecast (INR)', summary.forecast.toFixed(2)],
     ['Total Budget (INR)', summary.totalBudget.toFixed(2)],
@@ -34,11 +43,11 @@ export async function streamMonthlyCsv(workspaceId, month, writable) {
   ]);
 
   const projectRows = projectBudgets.map((item) => [
-    item.project.name,
+    sanitizeCsvCell(item.project.name),
     item.budget !== null ? item.budget.toFixed(2) : '',
     item.spent.toFixed(2),
     item.burnPercent.toFixed(2),
-    item.status,
+    sanitizeCsvCell(item.status),
   ]);
   const projectBlock = Papa.unparse({
     fields: ['Project', 'Budget (INR)', 'Spent (INR)', 'Burn (%)', 'Status'],
@@ -67,13 +76,13 @@ export async function streamMonthlyCsv(workspaceId, month, writable) {
         [
           [
             formatUtcDate(entry.date),
-            entry.provider,
-            entry.service,
-            entry.project?.name || 'Unknown',
-            entry.environment,
+            sanitizeCsvCell(entry.provider),
+            sanitizeCsvCell(entry.service),
+            sanitizeCsvCell(entry.project?.name || 'Unknown'),
+            sanitizeCsvCell(entry.environment),
             paiseToRupees(entry.amountPaise).toFixed(2),
-            entry.notes || '',
-            entry.source,
+            sanitizeCsvCell(entry.notes || ''),
+            sanitizeCsvCell(entry.source),
           ],
         ],
         { header: false }

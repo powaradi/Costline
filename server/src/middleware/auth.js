@@ -11,7 +11,7 @@ export const requireAuth = asyncHandler(async (req, _res, next) => {
 
   const decoded = verifyAuthToken(token);
   const user = await User.findById(decoded.userId).select('-passwordHash').lean();
-  if (!user) {
+  if (!user || (decoded.tokenVersion ?? 0) !== (user.tokenVersion ?? 0)) {
     throw new AppError(401, 'UNAUTHORIZED', 'Authentication required');
   }
 

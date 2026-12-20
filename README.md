@@ -18,7 +18,9 @@ A small engineering team needs to record cloud costs from AWS, GCP, Azure, or ot
 - CSV import template download (GET /costs/import/template) (`server/src/controllers/cost-controller.js`)
 - Project deletion blocked with 409 PROJECT_HAS_COSTS when cost entries exist (`server/src/controllers/project-controller.js`)
 - All inputs are validated with zod before reaching controllers (`server/src/middleware/validate.js`)
-- Rate limiting applied to auth endpoints (10 requests per minute per IP) (`server/src/middleware/rate-limiter.js`)
+- Rate limiting applied to auth (`/auth/login`, `/auth/register`, 10 req/min), heavy endpoints (CSV import, demo seed/reset, monthly CSV report, user creation, 30 req/min), and `/api/v1` globally (120 req/min) (`server/src/middleware/rate-limiter.js`, `server/src/app.js`)
+- CSRF origin/fetch-site guard on state-changing `/api/v1` requests (`server/src/middleware/csrf.js`, `server/src/app.js`) and server-side JWT revocation via `tokenVersion` on `POST /auth/logout` (`server/src/models/user.js`, `server/src/controllers/auth-controller.js`, `server/src/middleware/auth.js`)
+- CSV report formula neutralization (`server/src/services/report-service.js`), binary/MIME upload guards (`server/src/middleware/upload.js`, `server/src/services/cost-service.js`), and `mustChangePassword` flag on auto-generated members (`server/src/services/user-service.js`)
 - Responses follow JSON conventions: success {data, meta?}, error {error:{code,message,details?}} (`server/src/app.js`)
 - Monthly budgets per project with burn % and status (`GET /budgets`, `PUT /budgets`, `DELETE /budgets/:id`) (`server/src/models/budget.js`, `server/src/routes/budget-routes.js`, `server/src/services/budget-service.js`)
 - Analytics endpoints for summary, forecast, 6-month & daily trends, breakdown, and top cost drivers (`GET /analytics/summary`, `GET /analytics/trend`, `GET /analytics/breakdown`, `GET /analytics/top-drivers`) (`server/src/routes/analytics-routes.js`, `server/src/services/analytics.js`, `server/src/utils/finance.js`)
@@ -27,14 +29,17 @@ A small engineering team needs to record cloud costs from AWS, GCP, Azure, or ot
 - Monthly CSV report export (`GET /reports/monthly.csv`) and deterministic demo data seed/reset (`POST /demo/seed`, `DELETE /demo/reset`) (`server/src/routes/report-routes.js`, `server/src/routes/demo-routes.js`)
 - Get and update per-workspace spike alert thresholds (`GET/PATCH /workspace/settings`) (`server/src/models/workspace.js`, `server/src/routes/workspace-routes.js`, `server/src/controllers/workspace-controller.js`, `server/src/services/workspace-service.js`)
 
-**Planned (not yet built):**
-- Frontend UI for all of the above (React + Vite client)
+**Implemented (client UI, mock mode with React components & TanStack Query provider):**
+- Client routing and workspace shell (`/` landing, `/login`, `/register`, `/app/overview`, `/app/costs`, `/app/projects`, `/app/budgets`, `/app/alerts`, `/app/savings`, `/app/reports`, `/app/team`, `/app/settings`, dev-only `/styleguide`, and 404 page) (`client/src/App.jsx`, `client/src/components/layout/app-shell.jsx`)
+- Ledger-poster design system with light/dark theme toggle persisted in `localStorage` and reduced-motion support (`client/src/styles/tokens.css`, `client/src/styles/index.css`, `client/tailwind.config.js`, `client/src/hooks/use-theme.jsx`, `client/src/hooks/use-reduced-motion.js`)
+- Reusable UI component library (`Button`, `SegmentedLoader`, `Field`, `Input`, `Select`, `Textarea`, `DateRange`, `Card`, `StatCard`, `Badge`, `Table`, `Tabs`, `Progress`, `Modal`, `ConfirmDialog`, `Drawer`, `ToastProvider`, `Skeleton`, `PageSkeleton`, `EmptyState`, `CommandPalette` via `Ctrl/Cmd+K`) (`client/src/components/ui/index.js`)
+- Mock-data workspace with INR formatting, `?state=loading|empty|error|populated` preview states, 3-step CSV import wizard, Cost Details inspector, Recharts 6-month/daily charts, and print-friendly reports (`client/src/mocks/mock-data.jsx`, `client/src/utils/format.js`, `client/src/components/layout/page-state-frame.jsx`, `client/src/pages/*.jsx`)
 
 ## Technologies used
 
 Server: Node 20, Express 4, Mongoose 8, JavaScript (ES modules), zod, bcryptjs, jsonwebtoken, cookie-parser, helmet, cors, express-rate-limit, morgan, multer, papaparse, dotenv (`server/package.json`).
 
-Client (planned): React 18, Vite, React Router 6, TanStack Query 5, axios, Tailwind CSS 3, Recharts, react-hook-form + zod, lucide-react.
+Client: React 18, Vite 7, React Router 6, TanStack Query 5, axios, Tailwind CSS 3, Recharts, react-hook-form + zod, lucide-react, `@fontsource/inter`, `@fontsource/lora`, `@fontsource/ibm-plex-mono` (`client/package.json`).
 
 Tests: Jest + Supertest + mongodb-memory-server (server); Vitest + React Testing Library (client).
 
@@ -45,53 +50,76 @@ Database: MongoDB only (local or Atlas). Tests use an in‑memory MongoDB instan
 The server follows a typical MERN‑style layout:
 
 - **config** – environment and database connection settings (`server/src/config/env.js`, `server/src/config/db.js`)
-- **models** – Mongoose schemas (`Workspace` with `spikeAlertMultiplier` and `spikeAlertMinimumAmountPaise`, `User`, `Project`, `CostEntry`, `Budget`, `Alert`, `Saving`). All documents except `Workspace` and `User` carry a `workspace` ObjectId and queries are scoped by workspace (`server/src/models/workspace.js`, `server/src/models/cost-entry.js`, `server/src/models/budget.js`, `server/src/models/alert.js`, `server/src/models/saving.js`).
+- **models** – Mongoose schemas (`Workspace` with `spikeAlertMultiplier` and `spikeAlertMinimumAmountPaise`, `User` with `tokenVersion` and `mustChangePassword`, `Project`, `CostEntry`, `Budget`, `Alert`, `Saving`). All documents except `Workspace` and `User` carry a `workspace` ObjectId and queries are scoped by workspace (`server/src/models/workspace.js`, `server/src/models/user.js`, `server/src/models/cost-entry.js`, `server/src/models/budget.js`, `server/src/models/alert.js`, `server/src/models/saving.js`).
 - **routes** – Express routers for `auth`, `health`, `projects`, `users`, `costs`, `budgets`, `analytics`, `alerts`, `savings`, `reports`, `demo`, and `workspace` (`server/src/routes/index.js`, `server/src/routes/workspace-routes.js`)
 - **controllers** – thin handlers that validate input and delegate to services (`server/src/controllers/cost-controller.js`, `server/src/controllers/workspace-controller.js`)
-- **services** – business logic (`auth-service.js`, `user-service.js`, `project-service.js`, `cost-service.js`, `budget-service.js`, `analytics.js`, `alerts-service.js` with configurable per-workspace spike detection, `saving-service.js`, `report-service.js`, `demo-service.js`, `workspace-service.js`) (`server/src/services/alerts-service.js`, `server/src/services/workspace-service.js`)
-- **middleware** – authentication, error handling, rate limiting, validation, CSV upload (`server/src/middleware/upload.js`)
+- **services** – business logic (`auth-service.js`, `user-service.js`, `project-service.js`, `cost-service.js`, `budget-service.js`, `analytics.js`, `alerts-service.js` with configurable per-workspace spike detection, `saving-service.js`, `report-service.js` with CSV formula sanitization, `demo-service.js`, `workspace-service.js`) (`server/src/services/alerts-service.js`, `server/src/services/report-service.js`, `server/src/services/workspace-service.js`)
+- **middleware** – authentication (`requireAuth`, `requireRole`), CSRF origin/fetch-site guard, error handling, rate limiting (`authRateLimiter`, `heavyRateLimiter`, `apiRateLimiter`), validation, CSV upload (`server/src/middleware/auth.js`, `server/src/middleware/csrf.js`, `server/src/middleware/rate-limiter.js`, `server/src/middleware/upload.js`)
 - **validators** – Zod request schemas including workspace spike settings validation (`server/src/validators/workspace-validators.js`)
 - **utils** – helper functions (`app-error`, `jwt`, `pagination`, money conversion for paise ↔ rupees, date parsing/formatting, and pure `forecast`, `burnStatus`, and `detectSpike` finance helpers) (`server/src/utils/money.js`, `server/src/utils/date.js`, `server/src/utils/finance.js`)
 
 All API endpoints are under `/api/v1`, use JSON, and return appropriate status codes.
 
+The client (`client/src/`) is organized as a Vite + React SPA:
+
+- **pages** – Landing, Login, Register, Overview, Costs, Projects, Budgets, Alerts, Savings, Reports, Team, Settings, dev-only Styleguide, and 404 (`client/src/pages/*.jsx`, routed in `client/src/App.jsx`)
+- **components** – layout shell (`AppShell`, `PageStateFrame`) and reusable UI primitives (`client/src/components/layout/`, `client/src/components/ui/`)
+- **hooks / mocks / styles / utils** – theme, reduced-motion, count-up, and query-state hooks (`client/src/hooks/`), in-memory mock store (`client/src/mocks/mock-data.jsx`), design tokens (`client/src/styles/tokens.css`, `client/src/styles/index.css`), and INR formatters (`client/src/utils/format.js`)
+
 ## Setup and installation
 
 1. Clone the repository.
-2. Install dependencies: `cd server && npm install`.
-3. Copy the example environment file: `cp server/.env.example server/.env`.
-4. Edit `server/.env` if needed (default values shown below).
-5. Ensure MongoDB is running locally or use the test instance started by the test suite.
+2. Install server dependencies: `cd server && npm install`.
+3. Install client dependencies: `cd client && npm install`.
+4. Copy the example environment files: `cp server/.env.example server/.env` and `cp client/.env.example client/.env`.
+5. Edit `server/.env` and `client/.env` if needed (default values shown below).
+6. Ensure MongoDB is running locally or use the test instance started by the server test suite.
 
-**Environment variables (from `server/.env.example` and `server/src/config/env.js`):**
+**Environment variables (from `server/.env.example`, `server/src/config/env.js`, and `client/.env.example`):**
 
-| Variable | Default (`server/.env.example`) | Description |
-|----------|---------------------------------|-------------|
-| `NODE_ENV` | `development` | Runtime environment (`development`, `test`, `production`) |
-| `PORT` | `5000` | HTTP port the Express server listens on |
-| `MONGODB_URI` | `mongodb://127.0.0.1:27017/costline` | MongoDB connection URI |
-| `JWT_SECRET` | `replace-with-a-long-random-secret-at-least-32-chars` | JWT signing secret (min 32 characters) |
-| `CLIENT_URL` | `http://localhost:5173` | Allowed CORS origin for the frontend client |
-
-No new environment variables added on this branch.
+| Variable | Scope | Default (`.env.example`) | Description |
+|----------|-------|--------------------------|-------------|
+| `NODE_ENV` | Server | `development` | Runtime environment (`development`, `test`, `production`) |
+| `PORT` | Server | `5000` | HTTP port the Express server listens on |
+| `MONGODB_URI` | Server | `mongodb://127.0.0.1:27017/costline` | MongoDB connection URI |
+| `JWT_SECRET` | Server | `replace-with-a-long-random-secret-at-least-32-chars` | JWT signing secret (min 32 chars; min 10 unique chars in `production`) |
+| `CLIENT_URL` | Server | `http://localhost:5173` | Allowed CORS origin for the frontend client |
+| `TRUST_PROXY` | Server | `0` | Reverse proxy hop count (`0`–`10`) for Express `trust proxy` |
+| `VITE_API_URL` | Client | `http://localhost:5000/api/v1` | Backend API base URL for the Vite client |
+| `VITE_USE_MOCKS` | Client | `true` | Enables in-memory mock data mode in the client UI |
 
 ## How to run the application
 
-- Development: `npm run dev` (starts nodemon on `server/src/server.js`).
-- Production: `npm start` (runs `node src/server.js`).
+- Server development: `cd server && npm run dev` (starts nodemon on `server/src/server.js`).
+- Server production: `cd server && npm start` (runs `node src/server.js`).
 - The API will be reachable at `http://localhost:5000/api/v1`.
-- The client development server runs on port 5173 and should be started separately (not implemented yet).
+- Client development: `cd client && npm run dev` (starts Vite on port `5173` at `http://localhost:5173`).
 
-**npm scripts (from `server/package.json`):**
+**npm scripts (from `server/package.json` and `client/package.json`):**
 
-| Script | Command |
-|--------|---------|
-| `dev` | `nodemon src/server.js` |
-| `start` | `node src/server.js` |
-| `test` | `node --experimental-vm-modules ./node_modules/jest/bin/jest.js --runInBand` |
-| `lint` | `eslint .` |
-| `lint:fix` | `eslint . --fix` |
-| `format` | `prettier --write .` |
+| Package | Script | Command |
+|---------|--------|---------|
+| `server` | `dev` | `nodemon src/server.js` |
+| `server` | `start` | `node src/server.js` |
+| `server` | `test` | `node --experimental-vm-modules ./node_modules/jest/bin/jest.js --runInBand` |
+| `server` | `lint` | `eslint .` |
+| `server` | `lint:fix` | `eslint . --fix` |
+| `server` | `format` | `prettier --write .` |
+| `client` | `dev` | `vite --port 5173` |
+| `client` | `build` | `vite build` |
+| `client` | `preview` | `vite preview --port 5173` |
+| `client` | `test` | `vitest run` |
+| `client` | `test:watch` | `vitest` |
+| `client` | `lint` | `eslint .` |
+
+**Login and user credentials:**
+
+- **Client UI mock mode (`client/.env.example`, `VITE_USE_MOCKS=true`)**: `/login` accepts any valid email and non-empty password and loads the `Acme Cloud` mock workspace as `Asha Rao` (`asha@acme.in`, role `admin`) (`client/src/pages/login-page.jsx`, `client/src/mocks/mock-data.jsx`). You can also open `/app/overview` directly via **View demo** on `/` and switch between `admin` and `member` in the top-right user menu (`client/src/components/layout/app-shell.jsx`).
+- **Mock directory accounts (`client/src/mocks/mock-data.jsx`)**:
+  - `asha@acme.in` (`Asha Rao`, `admin`)
+  - `rohan@acme.in` (`Rohan Mehta`, `member`)
+  - `meera@acme.in` (`Meera Nair`, `member`)
+- **Backend API (`server/`)**: No user accounts are pre-seeded in MongoDB. Create an initial workspace and `admin` user via `POST /api/v1/auth/register` (password: 8–128 chars with at least one letter and one number) (`server/src/routes/auth-routes.js`, `server/src/validators/auth-validators.js`).
 
 ## Screenshots and demo
 
@@ -128,7 +156,7 @@ All planned features are marked as **Planned** in the roadmap.
 
 ## Roadmap
 
-- Build full client UI with React components and TanStack Query – Planned.
+All items previously tracked here (React + Vite client UI with TanStack Query setup) have been moved to **Features and functionality** (`client/src/App.jsx`, `client/package.json`).
 
 Anything you were unsure about:
 - Exact structure of the client UI (which routes and pages are implemented vs. placeholder) — client directory not yet created

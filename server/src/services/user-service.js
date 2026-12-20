@@ -12,6 +12,7 @@ function formatUser(user) {
     name: user.name,
     email: user.email,
     role: user.role,
+    mustChangePassword: Boolean(user.mustChangePassword),
     workspace: user.workspace.toString(),
     createdAt: user.createdAt,
     updatedAt: user.updatedAt,
@@ -56,6 +57,7 @@ export async function createMember(workspaceId, { name, email, password }) {
     email,
     passwordHash,
     role: 'member',
+    mustChangePassword: wasGenerated,
     workspace: workspaceId,
   });
 

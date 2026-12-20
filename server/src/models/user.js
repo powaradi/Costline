@@ -24,6 +24,16 @@ const userSchema = new mongoose.Schema(
       default: 'member',
       required: true,
     },
+    tokenVersion: {
+      type: Number,
+      default: 0,
+      required: true,
+    },
+    mustChangePassword: {
+      type: Boolean,
+      default: false,
+      required: true,
+    },
     workspace: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Workspace',

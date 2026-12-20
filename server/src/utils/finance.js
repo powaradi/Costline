@@ -1,6 +1,5 @@
-export const SPIKE_MULTIPLIER = 2;
-export const SPIKE_MIN_AMOUNT_RUPEES = 1847.85;
-export const SPIKE_MIN_AMOUNT_PAISE = 184785;
+export const SPIKE_DEFAULT_MULTIPLIER = 2;
+export const SPIKE_DEFAULT_MINIMUM_AMOUNT_PAISE = 184785;
 
 /**
  * Projects end-of-month spend from month-to-date spend.
@@ -35,14 +34,19 @@ export function burnStatus(spent, budget) {
 }
 
 /**
- * Returns true when a single day's total exceeds 2x the previous 7-day daily average AND threshold.
- * Works identically in rupees (default threshold 1847.85) or paise (pass 184785).
+ * Returns true when a single day's total exceeds multiplier * previous 7-day average AND minAmount.
+ * Operates in consistent units (integer paise by default).
  */
-export function detectSpike(dayTotal, previous7DaysTotal, minAmount = SPIKE_MIN_AMOUNT_RUPEES) {
+export function detectSpike(
+  dayTotal,
+  previous7DaysTotal,
+  multiplier = SPIKE_DEFAULT_MULTIPLIER,
+  minAmount = SPIKE_DEFAULT_MINIMUM_AMOUNT_PAISE
+) {
   if (dayTotal <= 0 || dayTotal <= minAmount) {
     return false;
   }
 
   const previous7DayAverage = previous7DaysTotal > 0 ? previous7DaysTotal / 7 : 0;
-  return dayTotal > SPIKE_MULTIPLIER * previous7DayAverage;
+  return dayTotal > multiplier * previous7DayAverage;
 }

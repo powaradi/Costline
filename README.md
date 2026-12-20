@@ -20,13 +20,15 @@ A small engineering team needs to record cloud costs from AWS, GCP, Azure, or ot
 - All inputs are validated with zod before reaching controllers (`server/src/middleware/validate.js`)
 - Rate limiting applied to auth endpoints (10 requests per minute per IP) (`server/src/middleware/rate-limiter.js`)
 - Responses follow JSON conventions: success {data, meta?}, error {error:{code,message,details?}} (`server/src/app.js`)
+- Monthly budgets per project with burn % and status (`GET /budgets`, `PUT /budgets`, `DELETE /budgets/:id`) (`server/src/models/budget.js`, `server/src/routes/budget-routes.js`, `server/src/services/budget-service.js`)
+- Analytics endpoints for summary, forecast, 6-month & daily trends, breakdown, and top cost drivers (`GET /analytics/summary`, `GET /analytics/trend`, `GET /analytics/breakdown`, `GET /analytics/top-drivers`) (`server/src/routes/analytics-routes.js`, `server/src/services/analytics.js`, `server/src/utils/finance.js`)
+- Automatic idempotent budget alerts (80%, 100%) and configurable daily spike alerts (`GET /alerts`, `GET /alerts/count`, `PATCH /alerts/:id/acknowledge`) (`server/src/models/alert.js`, `server/src/routes/alert-routes.js`, `server/src/services/alerts-service.js`)
+- Savings ideas CRUD and estimated monthly savings summary (`GET/POST /savings`, `GET /savings/summary`, `GET/PUT/DELETE /savings/:id`) (`server/src/models/saving.js`, `server/src/routes/saving-routes.js`, `server/src/services/saving-service.js`)
+- Monthly CSV report export (`GET /reports/monthly.csv`) and deterministic demo data seed/reset (`POST /demo/seed`, `DELETE /demo/reset`) (`server/src/routes/report-routes.js`, `server/src/routes/demo-routes.js`)
+- Get and update per-workspace spike alert thresholds (`GET/PATCH /workspace/settings`) (`server/src/models/workspace.js`, `server/src/routes/workspace-routes.js`, `server/src/controllers/workspace-controller.js`, `server/src/services/workspace-service.js`)
 
 **Planned (not yet built):**
-- Monthly budgets per project (Budget model and routes)
-- Budget alerts (80% and 100%) and spike detection (Alert model)
-- Savings ideas tracking (Saving model)
 - Frontend UI for all of the above (React + Vite client)
-- Forecast, burn status, and trend calculations
 
 ## Technologies used
 
@@ -43,31 +45,33 @@ Database: MongoDB only (local or Atlas). Tests use an in‑memory MongoDB instan
 The server follows a typical MERN‑style layout:
 
 - **config** – environment and database connection settings (`server/src/config/env.js`, `server/src/config/db.js`)
-- **models** – Mongoose schemas (**Workspace, User, Project, CostEntry**; planned: Budget, Alert, Saving). All documents carry a workspace ObjectId and queries are scoped by workspace (`server/src/models/cost-entry.js`).
-- **routes** – Express routers for auth, health, projects, users, **costs** (`server/src/routes/index.js`)
-- **controllers** – thin handlers that validate input and delegate to services (`server/src/controllers/cost-controller.js`)
-- **services** – business logic (**cost service with CSV import, alerts stub**; planned: forecast, spike detection, etc.) kept pure for testability (`server/src/services/cost-service.js`, `server/src/services/alerts-service.js`)
-- **middleware** – authentication, error handling, rate limiting, validation, **CSV upload** (`server/src/middleware/upload.js`)
-- **utils** – helper functions (app-error, jwt, pagination, **money conversion for paise ↔ rupees**, date parsing/formatting) (`server/src/utils/money.js`, `server/src/utils/date.js`)
+- **models** – Mongoose schemas (`Workspace` with `spikeAlertMultiplier` and `spikeAlertMinimumAmountPaise`, `User`, `Project`, `CostEntry`, `Budget`, `Alert`, `Saving`). All documents except `Workspace` and `User` carry a `workspace` ObjectId and queries are scoped by workspace (`server/src/models/workspace.js`, `server/src/models/cost-entry.js`, `server/src/models/budget.js`, `server/src/models/alert.js`, `server/src/models/saving.js`).
+- **routes** – Express routers for `auth`, `health`, `projects`, `users`, `costs`, `budgets`, `analytics`, `alerts`, `savings`, `reports`, `demo`, and `workspace` (`server/src/routes/index.js`, `server/src/routes/workspace-routes.js`)
+- **controllers** – thin handlers that validate input and delegate to services (`server/src/controllers/cost-controller.js`, `server/src/controllers/workspace-controller.js`)
+- **services** – business logic (`auth-service.js`, `user-service.js`, `project-service.js`, `cost-service.js`, `budget-service.js`, `analytics.js`, `alerts-service.js` with configurable per-workspace spike detection, `saving-service.js`, `report-service.js`, `demo-service.js`, `workspace-service.js`) (`server/src/services/alerts-service.js`, `server/src/services/workspace-service.js`)
+- **middleware** – authentication, error handling, rate limiting, validation, CSV upload (`server/src/middleware/upload.js`)
+- **validators** – Zod request schemas including workspace spike settings validation (`server/src/validators/workspace-validators.js`)
+- **utils** – helper functions (`app-error`, `jwt`, `pagination`, money conversion for paise ↔ rupees, date parsing/formatting, and pure `forecast`, `burnStatus`, and `detectSpike` finance helpers) (`server/src/utils/money.js`, `server/src/utils/date.js`, `server/src/utils/finance.js`)
 
 All API endpoints are under `/api/v1`, use JSON, and return appropriate status codes.
 
 ## Setup and installation
 
 1. Clone the repository.
-2. Install dependencies: `npm install` in the root.
+2. Install dependencies: `cd server && npm install`.
 3. Copy the example environment file: `cp server/.env.example server/.env`.
 4. Edit `server/.env` if needed (default values shown below).
 5. Ensure MongoDB is running locally or use the test instance started by the test suite.
 
-**Default `.env` values (from `server/.env.example`):**
-```
-NODE_ENV=development
-PORT=5000
-MONGODB_URI=mongodb://127.0.0.1:27017/costline
-JWT_SECRET=replace-with-a-long-random-secret-at-least-32-chars
-CLIENT_URL=http://localhost:5173
-```
+**Environment variables (from `server/.env.example` and `server/src/config/env.js`):**
+
+| Variable | Default (`server/.env.example`) | Description |
+|----------|---------------------------------|-------------|
+| `NODE_ENV` | `development` | Runtime environment (`development`, `test`, `production`) |
+| `PORT` | `5000` | HTTP port the Express server listens on |
+| `MONGODB_URI` | `mongodb://127.0.0.1:27017/costline` | MongoDB connection URI |
+| `JWT_SECRET` | `replace-with-a-long-random-secret-at-least-32-chars` | JWT signing secret (min 32 characters) |
+| `CLIENT_URL` | `http://localhost:5173` | Allowed CORS origin for the frontend client |
 
 No new environment variables added on this branch.
 
@@ -88,8 +92,6 @@ No new environment variables added on this branch.
 | `lint` | `eslint .` |
 | `lint:fix` | `eslint . --fix` |
 | `format` | `prettier --write .` |
-
-No new scripts added on this branch.
 
 ## Screenshots and demo
 
@@ -126,10 +128,6 @@ All planned features are marked as **Planned** in the roadmap.
 
 ## Roadmap
 
-- Add Budget model and CRUD API – Planned.
-- Develop Alert model with budget_80, budget_100, and spike detection – Planned.
-- Build Saving model and API – Planned.
-- Implement forecast, burn status, and trend calculations – Planned.
 - Build full client UI with React components and TanStack Query – Planned.
 
 Anything you were unsure about:

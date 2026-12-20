@@ -13,6 +13,22 @@ const workspaceSchema = new mongoose.Schema(
       default: 'INR',
       required: true,
     },
+    spikeAlertMultiplier: {
+      type: Number,
+      min: 1,
+      max: 20,
+      default: 2,
+    },
+    spikeAlertMinimumAmountPaise: {
+      type: Number,
+      min: 0,
+      max: Number.MAX_SAFE_INTEGER,
+      default: 184785,
+      validate: {
+        validator: Number.isInteger,
+        message: 'spikeAlertMinimumAmountPaise must be an integer',
+      },
+    },
   },
   {
     timestamps: true,

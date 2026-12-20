@@ -42,19 +42,29 @@ describe('finance pure utilities', () => {
   });
 
   describe('detectSpike', () => {
-    it('handles zero previous average without NaN and enforces ₹1,847.85 floor', () => {
-      expect(detectSpike(1847.85, 0)).toBe(false);
-      expect(detectSpike(1847.86, 0)).toBe(true);
-      expect(detectSpike(500, 0)).toBe(false);
+    it('handles zero previous average without NaN and enforces default 184785 paise floor', () => {
+      expect(detectSpike(184785, 0)).toBe(false);
+      expect(detectSpike(184786, 0)).toBe(true);
+      expect(detectSpike(50000, 0)).toBe(false);
     });
 
-    it('requires day total to exceed both 2x the previous 7-day average and ₹1,847.85', () => {
-      // Previous 7 days total = 7000 -> daily avg = 1000 -> 2x = 2000
-      expect(detectSpike(2000, 7000)).toBe(false);
-      expect(detectSpike(2000.01, 7000)).toBe(true);
+    it('requires day total to exceed both 2x the previous 7-day average and 184785 paise by default', () => {
+      // Previous 7 days total = 700000 paise -> daily avg = 100000 -> 2x = 200000
+      expect(detectSpike(200000, 700000)).toBe(false);
+      expect(detectSpike(200001, 700000)).toBe(true);
 
-      // Previous 7 days total = 3500 -> daily avg = 500 -> 2x = 1000, but <= 1847.85
-      expect(detectSpike(1500, 3500)).toBe(false);
+      // Previous 7 days total = 350000 paise -> daily avg = 50000 -> 2x = 100000, but <= 184785
+      expect(detectSpike(150000, 350000)).toBe(false);
+    });
+
+    it('supports custom multiplier and minimum amount including 0', () => {
+      // 7-day total = 700000 -> avg = 100000; day = 250000 is 2.5x -> false with 3x, true with 2x
+      expect(detectSpike(250000, 700000, 3, 184785)).toBe(false);
+      // 7-day total = 875000 -> avg = 125000; 1.5x = 187500 < 200000 -> true
+      expect(detectSpike(200000, 875000, 1.5, 184785)).toBe(true);
+      // Minimum 0 allows small spikes above multiplier * avg, while 0 spend never spikes
+      expect(detectSpike(5000, 0, 2, 0)).toBe(true);
+      expect(detectSpike(0, 0, 2, 0)).toBe(false);
     });
   });
 });

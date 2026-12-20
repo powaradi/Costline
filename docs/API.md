@@ -553,3 +553,37 @@ Removes only `source: 'demo'` records while preserving all manual/CSV entries, p
 ```bash
 curl -i -b cookies.txt -X DELETE http://localhost:5000/api/v1/demo/reset
 ```
+
+---
+
+## Workspace Settings
+
+### `GET /workspace/settings`
+Returns the current workspace's configurable spike alert thresholds (in decimal INR rupees for `spikeAlertMinimumAmount`). Accessible to any logged-in user (`admin` or `member`).
+
+```bash
+curl -i -b cookies.txt http://localhost:5000/api/v1/workspace/settings
+```
+
+**Response (`200 OK`)**
+```json
+{
+  "data": {
+    "spikeAlertMultiplier": 2,
+    "spikeAlertMinimumAmount": 1847.85
+  }
+}
+```
+
+### `PATCH /workspace/settings`
+Updates the current workspace's spike alert rule (`Admin` only; `member` receives `403 FORBIDDEN`). Both fields are optional, at least one is required, and an omitted field keeps its stored value:
+- `spikeAlertMultiplier`: number between `1` and `20` (decimals allowed)
+- `spikeAlertMinimumAmount`: number `>= 0` in INR rupees (max 2 decimal places; stored internally as integer paise)
+
+```bash
+curl -i -b cookies.txt -X PATCH http://localhost:5000/api/v1/workspace/settings \
+  -H "Content-Type: application/json" \
+  -d '{ "spikeAlertMultiplier": 2.5, "spikeAlertMinimumAmount": 1000 }'
+```
+
+**Responses**: `200 OK`, `401 UNAUTHORIZED`, `403 FORBIDDEN`, `422 VALIDATION_ERROR`.

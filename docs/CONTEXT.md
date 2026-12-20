@@ -17,7 +17,7 @@ costline/
   README.md
 
 DOMAIN MODEL (Mongoose, timestamps on all; every document except Workspace and User carries a workspace ObjectId and EVERY query must be scoped by it)
-- Workspace {name, currency:'INR'}
+- Workspace {name, currency:'INR', spikeAlertMultiplier (Number 1..20, default 2), spikeAlertMinimumAmountPaise (integer >= 0, default 184785)}
 - User {name, email (unique, lowercase), passwordHash, role:'admin'|'member', workspace}
 - Project {workspace, name (unique per workspace), description}
 - CostEntry {workspace, project (ref), provider:'AWS'|'GCP'|'Azure'|'Other', service:String, environment:'prod'|'staging'|'dev', date:Date (UTC day), amountPaise:Number (integer >= 0), notes, source:'manual'|'csv'|'demo'}; indexes {workspace,date} and {workspace,project,date}
@@ -31,7 +31,7 @@ AUTH AND ROLES: JWT in an httpOnly, sameSite=lax cookie (secure in production), 
 
 API CONVENTIONS: base path /api/v1; JSON; success {data, meta?}; error {error:{code, message, details?}}; correct status codes (400, 401, 403, 404, 409, 422, 429, 500); pagination ?page&limit (default 1 and 20, max 100); dates as YYYY-MM-DD; all input validated with zod before it reaches a controller.
 
-BUSINESS RULES: forecast = monthToDate / daysElapsed * daysInMonth. Budget alerts when a project's month spend reaches 80% and 100% of its budget. Spike = a project's total for one day is more than 2x the average of its previous 7 days AND more than ₹1,847.85. Alerts are created idempotently.
+BUSINESS RULES: forecast = monthToDate / daysElapsed * daysInMonth. Budget alerts when a project's month spend reaches 80% and 100% of its budget. Spike = a project's total for one day is more than the workspace's spikeAlertMultiplier (default 2x) times the average of its previous 7 days AND more than its spikeAlertMinimumAmount (default ₹1,847.85 / 184785 paise, configurable in INR rupees). Alerts are created idempotently.
 
 QUALITY RULES: thin controllers, logic in services; forecast, burn status and spike detection are pure functions so they can be unit tested; no secrets in code; .env.example kept current; kebab-case file names, camelCase code; conventional commit messages; no console.log in committed code; every endpoint has validation, error handling and at least one test.
 

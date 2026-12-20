@@ -554,6 +554,12 @@ Removes only `source: 'demo'` records while preserving all manual/CSV entries, p
 curl -i -b cookies.txt -X DELETE http://localhost:5000/api/v1/demo/reset
 ```
 
+### CLI Seed Script (`npm run seed`)
+From `server/`, run `npm run seed` (`node scripts/seed.js`) to connect with `MONGODB_URI` from `server/.env`, idempotently create a demo workspace plus local demo accounts (`demo@costline.local` / `Demo@12345` as `admin`, and `member@costline.local` / `Member@12345` as `member`), and run the same `seedDemoData` service function used by `POST /demo/seed`.
+
+- **Local demos only**: Demo passwords (`Demo@12345`, `Member@12345`) are strictly for local development/demos. The script refuses to run when `NODE_ENV=production`.
+- **Idempotent**: Re-running clears and recreates only `source: 'demo'` records for the demo workspace without duplicating users or deleting manual records.
+
 ---
 
 ## Workspace Settings

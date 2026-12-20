@@ -26,7 +26,7 @@ A small engineering team needs to record cloud costs from AWS, GCP, Azure, or ot
 - Analytics endpoints for summary, forecast, 6-month & daily trends, breakdown, and top cost drivers (`GET /analytics/summary`, `GET /analytics/trend`, `GET /analytics/breakdown`, `GET /analytics/top-drivers`) (`server/src/routes/analytics-routes.js`, `server/src/services/analytics.js`, `server/src/utils/finance.js`)
 - Automatic idempotent budget alerts (80%, 100%) and configurable daily spike alerts (`GET /alerts`, `GET /alerts/count`, `PATCH /alerts/:id/acknowledge`) (`server/src/models/alert.js`, `server/src/routes/alert-routes.js`, `server/src/services/alerts-service.js`)
 - Savings ideas CRUD and estimated monthly savings summary (`GET/POST /savings`, `GET /savings/summary`, `GET/PUT/DELETE /savings/:id`) (`server/src/models/saving.js`, `server/src/routes/saving-routes.js`, `server/src/services/saving-service.js`)
-- Monthly CSV report export (`GET /reports/monthly.csv`) and deterministic demo data seed/reset (`POST /demo/seed`, `DELETE /demo/reset`) (`server/src/routes/report-routes.js`, `server/src/routes/demo-routes.js`)
+- Monthly CSV report export (`GET /reports/monthly.csv`), deterministic demo data seed/reset (`POST /demo/seed`, `DELETE /demo/reset`), and idempotent CLI workspace seed (`npm run seed`, creating demo workspace + local `demo@costline.local`/`member@costline.local` logins via `seedDemoWorkspace` → `seedDemoData`, refusing `NODE_ENV=production`) (`server/src/routes/report-routes.js`, `server/src/routes/demo-routes.js`, `server/scripts/seed.js`, `server/src/services/demo-service.js`)
 - Get and update per-workspace spike alert thresholds (`GET/PATCH /workspace/settings`) (`server/src/models/workspace.js`, `server/src/routes/workspace-routes.js`, `server/src/controllers/workspace-controller.js`, `server/src/services/workspace-service.js`)
 
 **Implemented (client UI, full live API integration with optional mock data mode):**
@@ -60,7 +60,8 @@ The server follows a typical MERN‑style layout:
 - **models** – Mongoose schemas (`Workspace` with `spikeAlertMultiplier` and `spikeAlertMinimumAmountPaise`, `User` with `tokenVersion` and `mustChangePassword`, `Project`, `CostEntry`, `Budget`, `Alert`, `Saving`). All documents except `Workspace` and `User` carry a `workspace` ObjectId and queries are scoped by workspace (`server/src/models/workspace.js`, `server/src/models/user.js`, `server/src/models/cost-entry.js`, `server/src/models/budget.js`, `server/src/models/alert.js`, `server/src/models/saving.js`).
 - **routes** – Express routers for `auth`, `health`, `projects`, `users`, `costs`, `budgets`, `analytics`, `alerts`, `savings`, `reports`, `demo`, and `workspace` (`server/src/routes/index.js`, `server/src/routes/workspace-routes.js`)
 - **controllers** – thin handlers that validate input and delegate to services (`server/src/controllers/cost-controller.js`, `server/src/controllers/workspace-controller.js`)
-- **services** – business logic (`auth-service.js`, `user-service.js`, `project-service.js`, `cost-service.js`, `budget-service.js`, `analytics.js`, `alerts-service.js` with configurable per-workspace spike detection, `saving-service.js`, `report-service.js` with CSV formula sanitization, `demo-service.js`, `workspace-service.js`) (`server/src/services/alerts-service.js`, `server/src/services/report-service.js`, `server/src/services/workspace-service.js`)
+- **services** – business logic (`auth-service.js`, `user-service.js`, `project-service.js`, `cost-service.js`, `budget-service.js`, `analytics.js`, `alerts-service.js` with configurable per-workspace spike detection, `saving-service.js`, `report-service.js` with CSV formula sanitization, `demo-service.js` with `seedDemoData`, `resetDemoData`, and `seedDemoWorkspace`, `workspace-service.js`) (`server/src/services/alerts-service.js`, `server/src/services/report-service.js`, `server/src/services/demo-service.js`, `server/src/services/workspace-service.js`)
+- **scripts** – standalone CLI utilities (`seed.js` for `npm run seed`, reusing `config/env.js`, `config/db.js`, and `seedDemoWorkspace` with a production guard) (`server/scripts/seed.js`, `server/package.json`)
 - **middleware** – authentication (`requireAuth`, `requireRole`), CSRF origin/fetch-site guard, error handling, rate limiting (`authRateLimiter`, `heavyRateLimiter`, `apiRateLimiter`), validation, CSV upload (`server/src/middleware/auth.js`, `server/src/middleware/csrf.js`, `server/src/middleware/rate-limiter.js`, `server/src/middleware/upload.js`)
 - **validators** – Zod request schemas including workspace spike settings validation (`server/src/validators/workspace-validators.js`)
 - **utils** – helper functions (`app-error`, `jwt`, `pagination`, money conversion for paise ↔ rupees, date parsing/formatting, and pure `forecast`, `burnStatus`, and `detectSpike` finance helpers) (`server/src/utils/money.js`, `server/src/utils/date.js`, `server/src/utils/finance.js`)
@@ -83,6 +84,7 @@ The client (`client/src/`) is organized as a Vite + React SPA:
 4. Copy the example environment files: `cp server/.env.example server/.env` and `cp client/.env.example client/.env`.
 5. Edit `server/.env` and `client/.env` if needed (default values shown below).
 6. Ensure MongoDB is running locally or use the test instance started by the server test suite.
+7. Optional local demo seed: `cd server && npm run seed` creates a demo workspace, admin user (`demo@costline.local` / `Demo@12345`), and member user (`member@costline.local` / `Member@12345`), and loads ~90 days of demo INR costs, budgets, alerts, and savings via `seedDemoData` (`server/scripts/seed.js`, `server/src/services/demo-service.js`). **The demo passwords (`Demo@12345`, `Member@12345`) are for local demos only** — the script refuses to run when `NODE_ENV=production`.
 
 **Environment variables (from `server/.env.example`, `server/src/config/env.js`, and `client/.env.example`):**
 
@@ -101,6 +103,7 @@ The client (`client/src/`) is organized as a Vite + React SPA:
 
 - Server development: `cd server && npm run dev` (starts nodemon on `server/src/server.js`).
 - Server production: `cd server && npm start` (runs `node src/server.js`).
+- Local demo database seed: `cd server && npm run seed` (connects via `MONGODB_URI`, refuses `NODE_ENV=production`, prints collection counts and demo emails, then disconnects) (`server/scripts/seed.js`, `server/package.json`).
 - The API will be reachable at `http://localhost:5000/api/v1`.
 - Client development: `cd client && npm run dev` (starts Vite on port `5173` at `http://localhost:5173`).
 
@@ -110,6 +113,7 @@ The client (`client/src/`) is organized as a Vite + React SPA:
 |---------|--------|---------|
 | `server` | `dev` | `nodemon src/server.js` |
 | `server` | `start` | `node src/server.js` |
+| `server` | `seed` | `node scripts/seed.js` |
 | `server` | `test` | `node --experimental-vm-modules ./node_modules/jest/bin/jest.js --runInBand` |
 | `server` | `lint` | `eslint .` |
 | `server` | `lint:fix` | `eslint . --fix` |
@@ -124,8 +128,16 @@ The client (`client/src/`) is organized as a Vite + React SPA:
 **Login and user credentials:**
 
 - **Default live auth mode (`client/.env.example`, `VITE_USE_MOCKS=false`)**: `/login` and `/register` authenticate against the Express backend (`POST /api/v1/auth/login` and `POST /api/v1/auth/register`) and persist sessions via `httpOnly` cookie + `GET /api/v1/auth/me` (`client/src/features/auth/auth-context.jsx`, `client/src/pages/login-page.jsx`, `client/src/pages/register-page.jsx`).
-- **Backend API (`server/`)**: No user accounts are pre-seeded in MongoDB. Create an initial workspace and `admin` user via `/register` or `POST /api/v1/auth/register` (password: 8–128 chars with at least one letter and one number) (`server/src/routes/auth-routes.js`, `server/src/validators/auth-validators.js`).
-- **Optional client mock mode (`VITE_USE_MOCKS=true`)**: `/login` accepts any valid email and non-empty password and loads the `Acme Cloud` mock workspace as `Asha Rao` (`asha@acme.in`, role `admin`) (`client/src/mocks/mock-data.jsx`). Mock directory accounts include `asha@acme.in` (`admin`), `rohan@acme.in` (`member`), and `meera@acme.in` (`member`), with a mock-only role switcher in the top-right user menu (`client/src/components/layout/app-shell.jsx`).
+- **Backend API (`server/`)**: No user accounts are pre-seeded automatically on startup. Create an initial workspace and `admin` user via `/register` or `POST /api/v1/auth/register` (password: 8–128 chars with at least one letter and one number) (`server/src/routes/auth-routes.js`, `server/src/validators/auth-validators.js`), or run `cd server && npm run seed` in development (`server/scripts/seed.js`, `server/src/services/demo-service.js` — **for local demos only**; refuses to run when `NODE_ENV=production`).
+- **Optional client mock mode (`VITE_USE_MOCKS=true`)**: `/login` accepts any valid email and non-empty password and loads the `Acme Cloud` mock workspace as `Asha Rao` (`asha@acme.in`, role `admin`) with a mock-only role switcher in the top-right user menu (`client/src/mocks/mock-data.jsx`, `client/src/components/layout/app-shell.jsx`).
+
+| Source | Name | Role | Email | Password | Workspace | Notes |
+|---|---|---|---|---|---|---|
+| Seeded (`cd server && npm run seed`) | `Demo Admin` | `admin` | `demo@costline.local` | `Demo@12345` | `Costline Demo Workspace` | Local demos only; script refuses `NODE_ENV=production` |
+| Seeded (`cd server && npm run seed`) | `Demo Member` | `member` | `member@costline.local` | `Member@12345` | `Costline Demo Workspace` | Local demos only; script refuses `NODE_ENV=production` |
+| Client mock (`VITE_USE_MOCKS=true`) | `Asha Rao` | `admin` | `asha@acme.in` | Any non-empty password | `Acme Cloud` | Default signed-in mock user |
+| Client mock (`VITE_USE_MOCKS=true`) | `Rohan Mehta` | `member` | `rohan@acme.in` | — | `Acme Cloud` | Mock directory entry (switch via user menu) |
+| Client mock (`VITE_USE_MOCKS=true`) | `Meera Nair` | `member` | `meera@acme.in` | — | `Acme Cloud` | Mock directory entry (switch via user menu) |
 
 ## Screenshots and demo
 

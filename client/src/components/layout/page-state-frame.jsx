@@ -7,6 +7,10 @@ export function PageStateFrame({
   title,
   subtitle,
   action,
+  isLoading = false,
+  isError = false,
+  errorMessage,
+  onRetry,
   isEmpty = false,
   emptyTitle = 'No data in this view',
   emptyDescription = 'Add records or load demo data to populate this ledger.',
@@ -15,6 +19,10 @@ export function PageStateFrame({
   children,
 }) {
   const { pageState, setPageState } = usePageState();
+
+  const showLoading = pageState === 'loading' || (pageState === 'populated' && isLoading);
+  const showError = pageState === 'error' || (pageState === 'populated' && isError);
+  const showEmpty = pageState === 'empty' || (pageState === 'populated' && isEmpty);
 
   return (
     <div className="animate-page-enter flex flex-col gap-5">
@@ -31,9 +39,9 @@ export function PageStateFrame({
         {action && <div className="flex flex-wrap items-center gap-2.5 no-print">{action}</div>}
       </header>
 
-      {pageState === 'loading' ? (
+      {showLoading ? (
         <PageSkeleton />
-      ) : pageState === 'error' ? (
+      ) : showError ? (
         <div
           role="alert"
           className="bg-surface border-[3px] border-danger shadow-hard p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
@@ -51,11 +59,20 @@ export function PageStateFrame({
                 Failed to load data
               </h2>
               <p className="font-body text-base text-text/80">
-                Simulated error state via <code>?state=error</code>. Click retry to recover.
+                {pageState === 'error' ? (
+                  <>
+                    Simulated error state via <code>?state=error</code>. Click retry to recover.
+                  </>
+                ) : (
+                  errorMessage || 'Unable to load workspace data. Please try again.'
+                )}
               </p>
             </div>
           </div>
-          <Button variant="primary" onClick={() => setPageState('populated')}>
+          <Button
+            variant="primary"
+            onClick={() => (pageState === 'error' ? setPageState('populated') : onRetry?.())}
+          >
             <RefreshCw
               className="h-4 w-4"
               strokeWidth={2}
@@ -66,7 +83,7 @@ export function PageStateFrame({
             <span>Retry</span>
           </Button>
         </div>
-      ) : pageState === 'empty' || isEmpty ? (
+      ) : showEmpty ? (
         <EmptyState
           title={emptyTitle}
           description={emptyDescription}

@@ -20,8 +20,10 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
+import { useQuery } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { fetchOpenAlertsCount } from '../../api/alerts';
 import { useAuth } from '../../features/auth/auth-context';
 import { useTheme } from '../../hooks/use-theme';
 import { useMockStore } from '../../mocks/mock-data';
@@ -55,13 +57,19 @@ export function AppShell() {
   const navigate = useNavigate();
   const location = useLocation();
 
+  const alertsCountQuery = useQuery({
+    queryKey: ['alerts', 'count'],
+    queryFn: fetchOpenAlertsCount,
+    enabled: !isMockMode && Boolean(user),
+  });
+
   const workspaceName =
     (typeof user?.workspace === 'object' && user.workspace?.name) ||
     (isMockMode ? mockStore.workspace.name : 'Workspace');
   const workspaceCurrency =
     (typeof user?.workspace === 'object' && user.workspace?.currency) ||
     (isMockMode ? mockStore.workspace.currency : 'INR');
-  const openAlertsCount = isMockMode ? mockStore.openAlertsCount : 0;
+  const openAlertsCount = isMockMode ? mockStore.openAlertsCount : (alertsCountQuery.data ?? 0);
   const isAdmin = user?.role === 'admin';
 
   useEffect(() => {

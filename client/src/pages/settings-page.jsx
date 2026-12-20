@@ -1,4 +1,11 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
+import {
+  fetchWorkspaceSettings,
+  resetDemoDataApi,
+  seedDemoData,
+  updateWorkspaceSettings,
+} from '../api/workspace';
 import { PageStateFrame } from '../components/layout/page-state-frame';
 import { Button, Card, ConfirmDialog, Input, useToast } from '../components/ui';
 import { useAuth } from '../features/auth/auth-context';
@@ -10,9 +17,17 @@ export function SettingsPage() {
   const { workspace, setWorkspace, loadDemoData, resetDemoData } = useMockStore();
   const { preference, setTheme } = useTheme();
   const { addToast } = useToast();
+  const queryClient = useQueryClient();
 
-  const resolvedWorkspaceName =
-    (!isMockMode && typeof user?.workspace === 'object' && user.workspace?.name) || workspace.name;
+  const resolvedWorkspaceName = isMockMode
+    ? workspace.name
+    : (typeof user?.workspace === 'object' && user.workspace?.name) || 'Workspace';
+
+  const settingsQuery = useQuery({
+    queryKey: ['workspace', 'settings'],
+    queryFn: fetchWorkspaceSettings,
+    enabled: !isMockMode,
+  });
 
   const [wsName, setWsName] = useState(resolvedWorkspaceName);
   const [multiplier, setMultiplier] = useState(String(workspace.spikeAlertMultiplier));
@@ -24,26 +39,59 @@ export function SettingsPage() {
 
   useEffect(() => {
     setWsName(resolvedWorkspaceName);
-    setMultiplier(String(workspace.spikeAlertMultiplier));
-    setMinAmount(String(workspace.spikeAlertMinimumAmount));
+    if (isMockMode) {
+      setMultiplier(String(workspace.spikeAlertMultiplier));
+      setMinAmount(String(workspace.spikeAlertMinimumAmount));
+    } else if (settingsQuery.data) {
+      setMultiplier(String(settingsQuery.data.spikeAlertMultiplier ?? 2));
+      setMinAmount(String(settingsQuery.data.spikeAlertMinimumAmount ?? 1847.85));
+    }
     setErrors({});
-  }, [resolvedWorkspaceName, workspace]);
+  }, [resolvedWorkspaceName, isMockMode, workspace, settingsQuery.data]);
 
-  const handleSaveWorkspace = (e) => {
+  const updateSettingsMutation = useMutation({
+    mutationFn: (payload) => updateWorkspaceSettings(payload),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['workspace', 'settings'] });
+      queryClient.invalidateQueries({ queryKey: ['alerts'] });
+    },
+  });
+
+  const seedDemoMutation = useMutation({
+    mutationFn: seedDemoData,
+    onSuccess: () => {
+      queryClient.invalidateQueries();
+    },
+  });
+
+  const resetDemoMutation = useMutation({
+    mutationFn: resetDemoDataApi,
+    onSuccess: () => {
+      queryClient.invalidateQueries();
+    },
+  });
+
+  const handleSaveWorkspace = async (e) => {
     e.preventDefault();
     const nextErrors = {};
     const trimmedName = wsName.trim();
     const parsedMultiplier = Number(multiplier);
-    const parsedMin = Number(minAmount);
+    const trimmedMin = String(minAmount).trim();
+    const parsedMin = Number(trimmedMin);
 
-    if (!trimmedName) {
+    if (isMockMode && !trimmedName) {
       nextErrors.wsName = 'Workspace name is required';
     }
     if (!Number.isFinite(parsedMultiplier) || parsedMultiplier < 1 || parsedMultiplier > 20) {
       nextErrors.multiplier = 'Enter a multiplier between 1 and 20';
     }
-    if (!Number.isFinite(parsedMin) || parsedMin < 0) {
-      nextErrors.minAmount = 'Enter an amount of 0 INR or higher';
+    if (
+      trimmedMin === '' ||
+      !Number.isFinite(parsedMin) ||
+      parsedMin < 0 ||
+      !/^\d+(\.\d{1,2})?$/.test(trimmedMin)
+    ) {
+      nextErrors.minAmount = 'Enter an amount of 0 INR or higher (max 2 decimals)';
     }
 
     if (Object.keys(nextErrors).length > 0) {
@@ -53,13 +101,98 @@ export function SettingsPage() {
     }
 
     setErrors({});
-    setWorkspace((prev) => ({
-      ...prev,
-      name: trimmedName,
-      spikeAlertMultiplier: parsedMultiplier,
-      spikeAlertMinimumAmount: parsedMin,
-    }));
-    addToast({ title: 'Saved', message: 'Workspace & spike settings updated.', tone: 'success' });
+
+    if (isMockMode) {
+      setWorkspace((prev) => ({
+        ...prev,
+        name: trimmedName,
+        spikeAlertMultiplier: parsedMultiplier,
+        spikeAlertMinimumAmount: parsedMin,
+      }));
+      addToast({ title: 'Saved', message: 'Workspace & spike settings updated.', tone: 'success' });
+      return;
+    }
+
+    try {
+      await updateSettingsMutation.mutateAsync({
+        spikeAlertMultiplier: parsedMultiplier,
+        spikeAlertMinimumAmount: parsedMin,
+      });
+      addToast({ title: 'Saved', message: 'Workspace spike rules updated.', tone: 'success' });
+    } catch (err) {
+      if (err?.status === 422 && Array.isArray(err.details)) {
+        const mapped = {};
+        let unmappedMessage = '';
+        for (const issue of err.details) {
+          if (issue.path === 'spikeAlertMultiplier') mapped.multiplier = issue.message;
+          else if (issue.path === 'spikeAlertMinimumAmount') mapped.minAmount = issue.message;
+          else if (!unmappedMessage && issue.message) unmappedMessage = issue.message;
+        }
+        setErrors(mapped);
+        if (Object.keys(mapped).length === 0) {
+          addToast({
+            title: 'Save failed',
+            message: unmappedMessage || err?.message || 'Unable to update workspace settings.',
+            tone: 'danger',
+          });
+        }
+      } else {
+        addToast({
+          title: 'Save failed',
+          message: err?.message || 'Unable to update workspace settings.',
+          tone: 'danger',
+        });
+      }
+    }
+  };
+
+  const handleLoadDemo = async () => {
+    if (isMockMode) {
+      loadDemoData();
+      addToast({
+        title: 'Demo data loaded',
+        message: 'Seeded 3 projects, budgets, alerts, and savings.',
+        tone: 'success',
+      });
+      return;
+    }
+
+    try {
+      const result = await seedDemoMutation.mutateAsync();
+      addToast({
+        title: 'Demo data loaded',
+        message: `Seeded ${result?.entriesCreated ?? 0} cost entries across ${result?.projects?.length ?? 3} projects.`,
+        tone: 'success',
+      });
+    } catch (err) {
+      addToast({
+        title: 'Seed failed',
+        message: err?.message || 'Unable to load demo data.',
+        tone: 'danger',
+      });
+    }
+  };
+
+  const handleResetDemo = async () => {
+    if (isMockMode) {
+      resetDemoData();
+      setResetOpen(false);
+      addToast({ title: 'Reset complete', message: 'Demo entries cleared.', tone: 'success' });
+      return;
+    }
+
+    try {
+      await resetDemoMutation.mutateAsync();
+      setResetOpen(false);
+      addToast({ title: 'Reset complete', message: 'Demo entries cleared.', tone: 'success' });
+    } catch (err) {
+      setResetOpen(false);
+      addToast({
+        title: 'Reset failed',
+        message: err?.message || 'Unable to reset demo data.',
+        tone: 'danger',
+      });
+    }
   };
 
   const themeOptions = [
@@ -68,11 +201,18 @@ export function SettingsPage() {
     { id: 'system', label: 'System' },
   ];
 
+  const isLoadingPage = !isMockMode && settingsQuery.isLoading;
+  const isErrorPage = !isMockMode && settingsQuery.isError;
+
   return (
     <PageStateFrame
       eyebrow="09 / CLOUD FINANCE"
       title="WORKSPACE SETTINGS"
       subtitle="Manage appearance, workspace details, spike rules, and demo data."
+      isLoading={isLoadingPage}
+      isError={isErrorPage}
+      errorMessage={settingsQuery.error?.message}
+      onRetry={() => settingsQuery.refetch()}
     >
       <div className="flex flex-col gap-6">
         <Card title="APPEARANCE" headerVariant="primary">
@@ -106,10 +246,10 @@ export function SettingsPage() {
         </Card>
 
         <Card title="WORKSPACE PROFILE & SPIKE RULE" headerVariant="accent">
-          <form onSubmit={handleSaveWorkspace} className="flex flex-col gap-4 max-w-2xl">
+          <form onSubmit={handleSaveWorkspace} noValidate className="flex flex-col gap-4 max-w-2xl">
             <Input
               label="Workspace Name"
-              disabled={!isAdmin}
+              disabled={!isMockMode || !isAdmin}
               value={wsName}
               error={errors.wsName}
               onChange={(e) => {
@@ -150,6 +290,7 @@ export function SettingsPage() {
               <Button
                 type="submit"
                 variant="ghost"
+                loading={updateSettingsMutation.isPending}
                 className="self-start border-[3px] shadow-hard bg-surface"
               >
                 Save Changes
@@ -168,19 +309,17 @@ export function SettingsPage() {
               <div className="flex flex-wrap gap-3">
                 <Button
                   variant="ghost"
+                  loading={seedDemoMutation.isPending}
                   className="border-[3px] shadow-hard bg-surface"
-                  onClick={() => {
-                    loadDemoData();
-                    addToast({
-                      title: 'Demo data loaded',
-                      message: 'Seeded 3 projects, budgets, alerts, and savings.',
-                      tone: 'success',
-                    });
-                  }}
+                  onClick={handleLoadDemo}
                 >
                   Load Demo
                 </Button>
-                <Button variant="danger" onClick={() => setResetOpen(true)}>
+                <Button
+                  variant="danger"
+                  disabled={seedDemoMutation.isPending}
+                  onClick={() => setResetOpen(true)}
+                >
                   Reset Demo
                 </Button>
               </div>
@@ -195,11 +334,8 @@ export function SettingsPage() {
         title="Reset Demo Data"
         message="Remove only demo-seeded cost entries while keeping manually created records?"
         confirmLabel="Reset demo data"
-        onConfirm={() => {
-          resetDemoData();
-          setResetOpen(false);
-          addToast({ title: 'Reset complete', message: 'Demo entries cleared.', tone: 'success' });
-        }}
+        loading={resetDemoMutation.isPending}
+        onConfirm={handleResetDemo}
       />
     </PageStateFrame>
   );

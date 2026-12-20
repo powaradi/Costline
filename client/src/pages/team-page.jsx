@@ -1,20 +1,51 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Plus, Trash2 } from 'lucide-react';
 import { useState } from 'react';
+import { createUser, deleteUser, fetchUsers } from '../api/workspace';
 import { PageStateFrame } from '../components/layout/page-state-frame';
 import { Badge, Button, Card, ConfirmDialog, Input, Modal, useToast } from '../components/ui';
 import { useAuth } from '../features/auth/auth-context';
 import { useMockStore } from '../mocks/mock-data';
 
 export function TeamPage() {
-  const { user } = useAuth();
-  const { workspace, users, setUsers } = useMockStore();
+  const { user, isMockMode } = useAuth();
+  const { workspace: mockWorkspace, users: mockUsers, setUsers: setMockUsers } = useMockStore();
   const { addToast } = useToast();
+  const queryClient = useQueryClient();
+
   const [modalOpen, setModalOpen] = useState(false);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [formErrors, setFormErrors] = useState({});
   const [removeTarget, setRemoveTarget] = useState(null);
 
-  if (user?.role !== 'admin') {
+  const isAdmin = user?.role === 'admin';
+  const workspaceName = isMockMode
+    ? mockWorkspace.name
+    : (typeof user?.workspace === 'object' && user.workspace?.name) || 'Workspace';
+
+  const usersQuery = useQuery({
+    queryKey: ['users', 'list'],
+    queryFn: () => fetchUsers({ page: 1, limit: 100 }),
+    enabled: !isMockMode && isAdmin,
+  });
+
+  const createMemberMutation = useMutation({
+    mutationFn: (payload) => createUser(payload),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['users'] });
+    },
+  });
+
+  const deleteMemberMutation = useMutation({
+    mutationFn: (id) => deleteUser(id),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['users'] });
+    },
+  });
+
+  if (!isAdmin) {
     return (
       <PageStateFrame
         eyebrow="08 / CLOUD FINANCE"
@@ -23,53 +54,155 @@ export function TeamPage() {
       >
         <Card title="ADMIN ONLY" headerVariant="accent">
           <p className="font-body text-base">
-            Only workspace admins can add or remove members. Switch back to Admin in the top-right
-            user menu to test Team management.
+            Only workspace admins can add or remove members.
           </p>
         </Card>
       </PageStateFrame>
     );
   }
 
-  const handleAddMember = (e) => {
+  const members = isMockMode ? mockUsers : (usersQuery.data?.items ?? []);
+
+  const openInvite = () => {
+    setName('');
+    setEmail('');
+    setPassword('');
+    setFormErrors({});
+    setModalOpen(true);
+  };
+
+  const handleAddMember = async (e) => {
     e.preventDefault();
+    const trimmedName = name.trim();
     const normalizedEmail = email.trim().toLowerCase();
-    if (!name.trim() || !normalizedEmail) return;
-    if (users.some((u) => u.email.toLowerCase() === normalizedEmail)) {
+    const nextErrors = {};
+
+    if (!trimmedName) nextErrors.name = 'Name is required';
+    if (!normalizedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+      nextErrors.email = 'Valid email is required';
+    }
+    if (password && (password.length < 8 || !/[a-zA-Z]/.test(password) || !/\d/.test(password))) {
+      nextErrors.password = 'Password must be >= 8 chars with at least one letter and one number';
+    }
+
+    if (Object.keys(nextErrors).length > 0) {
+      setFormErrors(nextErrors);
+      return;
+    }
+
+    if (isMockMode) {
+      if (mockUsers.some((u) => u.email.toLowerCase() === normalizedEmail)) {
+        addToast({
+          title: '409 Conflict',
+          message: `${normalizedEmail} is already a workspace member.`,
+          tone: 'danger',
+        });
+        return;
+      }
+      setMockUsers((prev) => [
+        ...prev,
+        {
+          id: `usr-${Date.now()}`,
+          name: trimmedName,
+          email: normalizedEmail,
+          role: 'member',
+          createdAt: '2026-12-20',
+        },
+      ]);
+      setModalOpen(false);
       addToast({
-        title: '409 Conflict',
-        message: `${normalizedEmail} is already a workspace member.`,
-        tone: 'danger',
+        title: 'Member added',
+        message: 'Temporary password generated: TempPass2026',
+        tone: 'success',
       });
       return;
     }
-    setUsers((prev) => [
-      ...prev,
-      {
-        id: `usr-${Date.now()}`,
-        name: name.trim(),
+
+    try {
+      const payload = {
+        name: trimmedName,
         email: normalizedEmail,
-        role: 'member',
-        createdAt: '2026-12-20',
-      },
-    ]);
-    setName('');
-    setEmail('');
-    setModalOpen(false);
-    addToast({
-      title: 'Member added',
-      message: 'Temporary password generated: TempPass2026',
-      tone: 'success',
-    });
+        ...(password ? { password } : {}),
+      };
+      const result = await createMemberMutation.mutateAsync(payload);
+      setModalOpen(false);
+      addToast({
+        title: 'Member added',
+        message: result?.temporaryPassword
+          ? `Temporary password: ${result.temporaryPassword}`
+          : `${trimmedName} added as workspace member.`,
+        tone: 'success',
+      });
+    } catch (err) {
+      if (err?.status === 422 && Array.isArray(err.details)) {
+        const mapped = {};
+        let unmappedMessage = '';
+        for (const issue of err.details) {
+          if (issue.path && ['name', 'email', 'password'].includes(issue.path)) {
+            mapped[issue.path] = issue.message;
+          } else if (!unmappedMessage && issue.message) {
+            unmappedMessage = issue.message;
+          }
+        }
+        setFormErrors(mapped);
+        if (Object.keys(mapped).length === 0) {
+          addToast({
+            title: 'Invite failed',
+            message: unmappedMessage || err?.message || 'Unable to create member.',
+            tone: 'danger',
+          });
+        }
+      } else if (err?.status === 409) {
+        setFormErrors({ email: err.message || 'Email is already registered' });
+      } else {
+        addToast({
+          title: 'Invite failed',
+          message: err?.message || 'Unable to create member.',
+          tone: 'danger',
+        });
+      }
+    }
   };
+
+  const handleConfirmDelete = async () => {
+    if (!removeTarget) return;
+
+    if (isMockMode) {
+      setMockUsers((prev) => prev.filter((u) => u.id !== removeTarget.id));
+      setRemoveTarget(null);
+      addToast({ title: 'Removed', message: 'Member removed from workspace.', tone: 'success' });
+      return;
+    }
+
+    try {
+      await deleteMemberMutation.mutateAsync(removeTarget.id);
+      setRemoveTarget(null);
+      addToast({ title: 'Removed', message: 'Member removed from workspace.', tone: 'success' });
+    } catch (err) {
+      setRemoveTarget(null);
+      addToast({
+        title: 'Remove failed',
+        message: err?.message || 'Unable to remove member.',
+        tone: 'danger',
+      });
+    }
+  };
+
+  const isLoadingPage = !isMockMode && usersQuery.isLoading;
+  const isErrorPage = !isMockMode && usersQuery.isError;
 
   return (
     <PageStateFrame
       eyebrow="08 / CLOUD FINANCE"
       title="TEAM ACCESS"
       subtitle="Manage workspace members and their permissions."
+      isLoading={isLoadingPage}
+      isError={isErrorPage}
+      errorMessage={usersQuery.error?.message}
+      onRetry={() => usersQuery.refetch()}
+      isEmpty={!isLoadingPage && !isErrorPage && members.length === 0}
       action={
-        <Button variant="primary" onClick={() => setModalOpen(true)}>
+        <Button variant="primary" onClick={openInvite}>
           <Plus
             className="h-4 w-4"
             strokeWidth={2}
@@ -85,11 +218,11 @@ export function TeamPage() {
         <Card
           title="MEMBERS"
           headerVariant="primary"
-          headerMeta={`${String(users.length).padStart(2, '0')} ACTIVE`}
+          headerMeta={`${String(members.length).padStart(2, '0')} ACTIVE`}
           noPadding
         >
           <div className="divide-y divide-border/25">
-            {users.map((member, idx) => (
+            {members.map((member, idx) => (
               <div
                 key={member.id}
                 className={`p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
@@ -102,7 +235,7 @@ export function TeamPage() {
                 </div>
                 <div className="flex items-center gap-3">
                   <span className="font-mono text-xs text-text/60 hidden md:inline">
-                    Joined {member.createdAt}
+                    Joined {String(member.createdAt || '').slice(0, 10)}
                   </span>
                   <Badge value={member.role} label={member.role.toUpperCase()} />
                   <Button
@@ -157,20 +290,49 @@ export function TeamPage() {
             <Button variant="ghost" onClick={() => setModalOpen(false)}>
               Cancel
             </Button>
-            <Button variant="primary" type="submit" form="add-member-form">
+            <Button
+              variant="primary"
+              type="submit"
+              form="add-member-form"
+              loading={createMemberMutation.isPending}
+            >
               Create member
             </Button>
           </>
         }
       >
-        <form id="add-member-form" onSubmit={handleAddMember} className="flex flex-col gap-4">
-          <Input label="Name" required value={name} onChange={(e) => setName(e.target.value)} />
+        <form id="add-member-form" onSubmit={handleAddMember} noValidate className="flex flex-col gap-4">
+          <Input
+            label="Name"
+            required
+            value={name}
+            error={formErrors.name}
+            onChange={(e) => {
+              setName(e.target.value);
+              setFormErrors((p) => ({ ...p, name: '' }));
+            }}
+          />
           <Input
             label="Email"
             type="email"
             required
             value={email}
-            onChange={(e) => setEmail(e.target.value)}
+            error={formErrors.email}
+            onChange={(e) => {
+              setEmail(e.target.value);
+              setFormErrors((p) => ({ ...p, email: '' }));
+            }}
+          />
+          <Input
+            label="Temporary Password (optional)"
+            type="password"
+            hint="Leave blank to generate a random temporary password automatically."
+            value={password}
+            error={formErrors.password}
+            onChange={(e) => {
+              setPassword(e.target.value);
+              setFormErrors((p) => ({ ...p, password: '' }));
+            }}
           />
         </form>
       </Modal>
@@ -179,13 +341,10 @@ export function TeamPage() {
         open={Boolean(removeTarget)}
         onClose={() => setRemoveTarget(null)}
         title="Remove Member"
-        message={`Remove ${removeTarget?.name} (${removeTarget?.email}) from ${workspace.name}?`}
+        message={`Remove ${removeTarget?.name} (${removeTarget?.email}) from ${workspaceName}?`}
         confirmLabel="Remove"
-        onConfirm={() => {
-          setUsers((prev) => prev.filter((u) => u.id !== removeTarget.id));
-          setRemoveTarget(null);
-          addToast({ title: 'Removed', message: 'Member removed from workspace.', tone: 'success' });
-        }}
+        loading={deleteMemberMutation.isPending}
+        onConfirm={handleConfirmDelete}
       />
     </PageStateFrame>
   );

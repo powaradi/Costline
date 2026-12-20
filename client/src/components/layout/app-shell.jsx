@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { useAuth } from '../../features/auth/auth-context';
 import { useTheme } from '../../hooks/use-theme';
 import { useMockStore } from '../../mocks/mock-data';
 import { Badge, CommandPalette } from '../ui';
@@ -44,7 +45,8 @@ function getInitials(name) {
 }
 
 export function AppShell() {
-  const { workspace, user, setUser, openAlertsCount, loadDemoData } = useMockStore();
+  const { user, isMockMode, logout, isLoggingOut } = useAuth();
+  const mockStore = useMockStore();
   const { theme, toggleTheme } = useTheme();
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
@@ -52,6 +54,15 @@ export function AppShell() {
   const [inspector, setInspector] = useState(null);
   const navigate = useNavigate();
   const location = useLocation();
+
+  const workspaceName =
+    (typeof user?.workspace === 'object' && user.workspace?.name) ||
+    (isMockMode ? mockStore.workspace.name : 'Workspace');
+  const workspaceCurrency =
+    (typeof user?.workspace === 'object' && user.workspace?.currency) ||
+    (isMockMode ? mockStore.workspace.currency : 'INR');
+  const openAlertsCount = isMockMode ? mockStore.openAlertsCount : 0;
+  const isAdmin = user?.role === 'admin';
 
   useEffect(() => {
     setInspector(null);
@@ -86,7 +97,7 @@ export function AppShell() {
       { to: '/app/reports', label: 'Reports', icon: <FileText {...ICON_PROPS} /> },
     ];
 
-    if (user.role === 'admin') {
+    if (isAdmin) {
       items.push({ to: '/app/team', label: 'Team', icon: <Users {...ICON_PROPS} /> });
     }
 
@@ -97,7 +108,7 @@ export function AppShell() {
     }
 
     return items;
-  }, [openAlertsCount, user.role]);
+  }, [openAlertsCount, isAdmin]);
 
   const commands = useMemo(
     () => [
@@ -133,14 +144,18 @@ export function AppShell() {
         icon: theme === 'dark' ? <Sun {...ICON_PROPS} /> : <Moon {...ICON_PROPS} />,
         onSelect: toggleTheme,
       },
-      {
-        id: 'act-demo',
-        label: 'Reload Demo Data',
-        group: 'Action',
-        keywords: 'seed mock demo',
-        icon: <BarChart3 {...ICON_PROPS} />,
-        onSelect: () => loadDemoData(),
-      },
+      ...(isMockMode
+        ? [
+            {
+              id: 'act-demo',
+              label: 'Reload Demo Data',
+              group: 'Action',
+              keywords: 'seed mock demo',
+              icon: <BarChart3 {...ICON_PROPS} />,
+              onSelect: () => mockStore.loadDemoData(),
+            },
+          ]
+        : []),
       {
         id: 'act-error-state',
         label: 'Preview Error State (?state=error)',
@@ -150,12 +165,12 @@ export function AppShell() {
         onSelect: () => navigate(`${location.pathname}?state=error`),
       },
     ],
-    [navItems, navigate, theme, toggleTheme, loadDemoData, location.pathname]
+    [navItems, navigate, theme, toggleTheme, isMockMode, mockStore, location.pathname]
   );
 
   const mobilePrimary = navItems.slice(0, 4);
   const mobileMore = navItems.slice(4);
-  const initials = getInitials(user.name);
+  const initials = getInitials(user?.name);
 
   return (
     <div className="min-h-screen bg-bg text-text flex flex-col">
@@ -178,7 +193,7 @@ export function AppShell() {
 
         <div className="flex items-center gap-3 min-w-0">
           <span className="hidden lg:inline-flex items-center gap-1.5 font-display font-black text-xs uppercase tracking-[0.02em] px-2.5 py-1.5">
-            {workspace.name}
+            {workspaceName}
           </span>
 
           <button
@@ -231,7 +246,7 @@ export function AppShell() {
               onClick={() => setUserMenuOpen((prev) => !prev)}
               aria-expanded={userMenuOpen}
               aria-haspopup="menu"
-              aria-label={`Account menu (${user.name})`}
+              aria-label={`Account menu (${user?.name || 'User'})`}
               className="min-h-[44px] px-3 bg-accent text-on-accent border-[2px] border-border inline-flex items-center gap-1.5 font-mono text-xs font-semibold cursor-pointer"
             >
               <span>{initials}</span>
@@ -245,30 +260,36 @@ export function AppShell() {
               >
                 <div className="px-2.5 py-2 border-b border-border/30 flex items-center justify-between gap-2">
                   <div className="min-w-0">
-                    <p className="font-mono text-xs font-semibold truncate">{user.name}</p>
-                    <p className="font-mono text-[0.7rem] text-text/75 truncate">{user.email}</p>
+                    <p className="font-mono text-xs font-semibold truncate">{user?.name}</p>
+                    <p className="font-mono text-[0.7rem] text-text/75 truncate">{user?.email}</p>
                   </div>
-                  <Badge value={user.role} />
+                  <Badge value={user?.role} />
                 </div>
+                {isMockMode && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      mockStore.setUser((prev) => ({
+                        ...prev,
+                        role: prev.role === 'admin' ? 'member' : 'admin',
+                      }));
+                      setUserMenuOpen(false);
+                    }}
+                    className="min-h-[40px] px-2.5 text-left font-mono text-xs uppercase hover:bg-surface-2 cursor-pointer"
+                  >
+                    Switch role ({user?.role === 'admin' ? 'to Member' : 'to Admin'})
+                  </button>
+                )}
                 <button
                   type="button"
                   role="menuitem"
+                  disabled={isLoggingOut}
                   onClick={() => {
-                    setUser((prev) => ({
-                      ...prev,
-                      role: prev.role === 'admin' ? 'member' : 'admin',
-                    }));
                     setUserMenuOpen(false);
+                    logout();
                   }}
-                  className="min-h-[40px] px-2.5 text-left font-mono text-xs uppercase hover:bg-surface-2 cursor-pointer"
-                >
-                  Switch role ({user.role === 'admin' ? 'to Member' : 'to Admin'})
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => navigate('/login')}
-                  className="min-h-[40px] px-2.5 text-left font-mono text-xs uppercase text-danger hover:bg-surface-2 inline-flex items-center gap-2 cursor-pointer"
+                  className="min-h-[40px] px-2.5 text-left font-mono text-xs uppercase text-danger hover:bg-surface-2 inline-flex items-center gap-2 cursor-pointer disabled:opacity-50"
                 >
                   <LogOut
                     className="h-4 w-4"
@@ -327,10 +348,10 @@ export function AppShell() {
 
           <div className="mt-3 pt-3 border-t border-border/50 px-1 flex flex-col gap-0.5">
             <span className="font-mono text-[0.7rem] font-medium uppercase text-text truncate">
-              {workspace.name}
+              {workspaceName}
             </span>
             <span className="font-mono text-[0.65rem] uppercase text-primary">
-              DEMO WORKSPACE · {workspace.currency}
+              {isMockMode ? 'DEMO WORKSPACE' : 'WORKSPACE'} · {workspaceCurrency}
             </span>
           </div>
         </aside>

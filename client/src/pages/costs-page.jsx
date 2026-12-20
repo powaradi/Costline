@@ -19,6 +19,7 @@ import {
   Textarea,
   useToast,
 } from '../components/ui';
+import { useAuth } from '../features/auth/auth-context';
 import { useMockStore } from '../mocks/mock-data';
 import { formatINR } from '../utils/format';
 
@@ -35,7 +36,8 @@ const costFormSchema = z.object({
 const PAGE_SIZE = 6;
 
 export function CostsPage() {
-  const { costs, setCosts, projects, user } = useMockStore();
+  const { user } = useAuth();
+  const { costs, setCosts, projects } = useMockStore();
   const { inspector, setInspector } = useOutletContext() || {};
   const { addToast } = useToast();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -790,7 +792,7 @@ export function CostsPage() {
                 </p>
               )}
 
-              {user.role === 'admin' && (
+              {user?.role === 'admin' && (
                 <label className="inline-flex items-center gap-2 font-mono text-xs cursor-pointer">
                   <input
                     type="checkbox"

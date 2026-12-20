@@ -13,11 +13,13 @@ import {
   Textarea,
   useToast,
 } from '../components/ui';
+import { useAuth } from '../features/auth/auth-context';
 import { useMockStore } from '../mocks/mock-data';
 import { formatINR } from '../utils/format';
 
 export function ProjectsPage() {
-  const { projects, setProjects, budgets, costs, user } = useMockStore();
+  const { user } = useAuth();
+  const { projects, setProjects, budgets, costs } = useMockStore();
   const { addToast } = useToast();
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState(null);
@@ -26,7 +28,7 @@ export function ProjectsPage() {
   const [nameError, setNameError] = useState('');
   const [deleteTarget, setDeleteTarget] = useState(null);
 
-  const isAdmin = user.role === 'admin';
+  const isAdmin = user?.role === 'admin';
 
   const openCreate = () => {
     setEditing(null);

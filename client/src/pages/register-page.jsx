@@ -1,10 +1,12 @@
 import { zodResolver } from '@hookform/resolvers/zod';
-import { BarChart3, Moon, Sun } from 'lucide-react';
+import { AlertTriangle, BarChart3, Moon, Sun } from 'lucide-react';
 import { useState } from 'react';
 import { useForm } from 'react-hook-form';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, Navigate, useNavigate } from 'react-router-dom';
 import { z } from 'zod';
+import { applyServerErrors } from '../api/client';
 import { Button, Input, useToast } from '../components/ui';
+import { useAuth } from '../features/auth/auth-context';
 import { useTheme } from '../hooks/use-theme';
 
 const registerSchema = z.object({
@@ -30,27 +32,44 @@ export function RegisterPage() {
   const navigate = useNavigate();
   const { addToast } = useToast();
   const { theme, toggleTheme } = useTheme();
-  const [submitting, setSubmitting] = useState(false);
+  const { user, isMockMode, register: registerAccount, isRegistering } = useAuth();
+  const [formError, setFormError] = useState('');
 
   const {
     register,
     handleSubmit,
-    formState: { errors },
+    setError,
+    formState: { errors, isSubmitting },
   } = useForm({
     resolver: zodResolver(registerSchema),
     defaultValues: { name: '', workspaceName: '', email: '', password: '' },
   });
 
+  if (user && !isMockMode) {
+    return <Navigate to="/app/overview" replace />;
+  }
+
   const onSubmit = async (values) => {
-    setSubmitting(true);
-    await new Promise((r) => setTimeout(r, 250));
-    setSubmitting(false);
-    addToast({
-      title: 'Workspace created',
-      message: `Initialized ${values.workspaceName} (INR).`,
-      tone: 'success',
-    });
-    navigate('/app/overview');
+    setFormError('');
+    try {
+      await registerAccount(values);
+      addToast({
+        title: 'Workspace created',
+        message: `Initialized ${values.workspaceName} (INR).`,
+        tone: 'success',
+      });
+      navigate('/app/overview', { replace: true });
+    } catch (err) {
+      const unmapped = applyServerErrors(err, setError, [
+        'name',
+        'workspaceName',
+        'email',
+        'password',
+      ]);
+      if (unmapped) {
+        setFormError(unmapped);
+      }
+    }
   };
 
   return (
@@ -107,6 +126,23 @@ export function RegisterPage() {
               Create your workspace and initial admin account.
             </p>
 
+            {formError && (
+              <div
+                role="alert"
+                aria-live="polite"
+                className="bg-surface border-[3px] border-danger shadow-hard-sm p-3 flex items-start gap-2.5"
+              >
+                <AlertTriangle
+                  className="h-5 w-5 text-danger shrink-0 mt-0.5"
+                  strokeWidth={2}
+                  strokeLinecap="square"
+                  strokeLinejoin="miter"
+                  aria-hidden="true"
+                />
+                <p className="font-mono text-xs font-semibold text-danger">{formError}</p>
+              </div>
+            )}
+
             <form onSubmit={handleSubmit(onSubmit)} noValidate className="flex flex-col gap-3.5">
               <Input
                 label="Full Name"
@@ -141,7 +177,12 @@ export function RegisterPage() {
                 error={errors.password?.message}
                 {...register('password')}
               />
-              <Button type="submit" variant="primary" loading={submitting} className="w-full mt-1">
+              <Button
+                type="submit"
+                variant="primary"
+                loading={isSubmitting || isRegistering}
+                className="w-full mt-1"
+              >
                 Create workspace
               </Button>
             </form>

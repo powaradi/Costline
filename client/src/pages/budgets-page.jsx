@@ -1,17 +1,19 @@
 import { useState } from 'react';
 import { PageStateFrame } from '../components/layout/page-state-frame';
 import { Badge, Button, Card, Input, Progress, Select, useToast } from '../components/ui';
+import { useAuth } from '../features/auth/auth-context';
 import { getProjectSpendForMonth, useMockStore } from '../mocks/mock-data';
 import { formatINR } from '../utils/format';
 
 export function BudgetsPage() {
-  const { projects, budgets, setBudgets, user } = useMockStore();
+  const { user } = useAuth();
+  const { projects, budgets, setBudgets } = useMockStore();
   const { addToast } = useToast();
   const [month, setMonth] = useState('2026-12');
   const [editingId, setEditingId] = useState(null);
   const [draftAmount, setDraftAmount] = useState('');
 
-  const isAdmin = user.role === 'admin';
+  const isAdmin = user?.role === 'admin';
 
   const rows = projects.map((proj, index) => {
     const bud = budgets.find((b) => b.projectId === proj.id && b.month === month);

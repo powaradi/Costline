@@ -1,28 +1,33 @@
 import { useEffect, useState } from 'react';
 import { PageStateFrame } from '../components/layout/page-state-frame';
 import { Button, Card, ConfirmDialog, Input, useToast } from '../components/ui';
+import { useAuth } from '../features/auth/auth-context';
 import { useTheme } from '../hooks/use-theme';
 import { useMockStore } from '../mocks/mock-data';
 
 export function SettingsPage() {
-  const { workspace, setWorkspace, user, loadDemoData, resetDemoData } = useMockStore();
+  const { user, isMockMode } = useAuth();
+  const { workspace, setWorkspace, loadDemoData, resetDemoData } = useMockStore();
   const { preference, setTheme } = useTheme();
   const { addToast } = useToast();
 
-  const [wsName, setWsName] = useState(workspace.name);
+  const resolvedWorkspaceName =
+    (!isMockMode && typeof user?.workspace === 'object' && user.workspace?.name) || workspace.name;
+
+  const [wsName, setWsName] = useState(resolvedWorkspaceName);
   const [multiplier, setMultiplier] = useState(String(workspace.spikeAlertMultiplier));
   const [minAmount, setMinAmount] = useState(String(workspace.spikeAlertMinimumAmount));
   const [errors, setErrors] = useState({});
   const [resetOpen, setResetOpen] = useState(false);
 
-  const isAdmin = user.role === 'admin';
+  const isAdmin = user?.role === 'admin';
 
   useEffect(() => {
-    setWsName(workspace.name);
+    setWsName(resolvedWorkspaceName);
     setMultiplier(String(workspace.spikeAlertMultiplier));
     setMinAmount(String(workspace.spikeAlertMinimumAmount));
     setErrors({});
-  }, [workspace]);
+  }, [resolvedWorkspaceName, workspace]);
 
   const handleSaveWorkspace = (e) => {
     e.preventDefault();

@@ -544,4 +544,91 @@ describe('TASK C3: Remaining Pages API Integration', () => {
     await user.click(within(removeDialog).getByRole('button', { name: /^Remove$/i }));
     await waitFor(() => expect(deleteSpy).toHaveBeenCalledWith('/users/usr-2'));
   });
+
+  it('validates Settings thresholds and Savings modal form + delete flow', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(apiClient, 'get').mockImplementation((url) => {
+      if (url === '/auth/me') return Promise.resolve({ data: { data: { user: ADMIN_USER } } });
+      if (url === '/alerts/count') return Promise.resolve({ data: { data: { count: 0 } } });
+      if (url === '/workspace/settings') {
+        return Promise.resolve({
+          data: { data: { spikeAlertMultiplier: 2, spikeAlertMinimumAmount: 1847.85 } },
+        });
+      }
+      if (url === '/projects') {
+        return Promise.resolve({ data: { data: [{ id: 'p1', name: 'web-app' }] } });
+      }
+      if (url === '/savings') {
+        return Promise.resolve({
+          data: {
+            data: [
+              { id: 'sav-1', project: { id: 'p1', name: 'web-app' }, title: 'Idle EBS cleanup', description: 'Old snaps', estimatedMonthlySaving: 1200, status: 'open' },
+            ],
+            meta: { total: 1, page: 1, limit: 100, totalPages: 1 },
+          },
+        });
+      }
+      if (url === '/savings/summary') {
+        return Promise.resolve({ data: { data: { open: 1200, inProgress: 0, done: 0, total: 1200 } } });
+      }
+      return Promise.reject(new Error(`Unexpected GET ${url}`));
+    });
+
+    const postSpy = vi.spyOn(apiClient, 'post').mockResolvedValue({
+      data: {
+        data: {
+          saving: { id: 'sav-2', project: { id: 'p1', name: 'web-app' }, title: 'Spot nodes', estimatedMonthlySaving: 3500, status: 'open' },
+        },
+      },
+    });
+    const deleteSpy = vi.spyOn(apiClient, 'delete').mockResolvedValue({
+      data: { data: { message: 'Saving deleted successfully' } },
+    });
+
+    renderAppRoute('/app/settings');
+    const primaryNav = await screen.findByRole('navigation', { name: 'Primary' });
+
+    // Settings validation blocks multiplier > 20
+    const multInput = await screen.findByLabelText(/Spike Multiplier/i);
+    await waitFor(() => expect(multInput).toHaveValue(2));
+    await user.clear(multInput);
+    await user.type(multInput, '25');
+    await user.click(screen.getByRole('button', { name: /Save Changes/i }));
+    expect(await screen.findByText(/Enter a multiplier between 1 and 20/i)).toBeInTheDocument();
+
+    // Navigate to Savings -> validate modal form, create idea, and delete existing idea
+    await user.click(within(primaryNav).getByRole('link', { name: /^Savings$/i }));
+    await user.click(await screen.findByRole('button', { name: /Add Idea/i }));
+
+    const modal = screen.getByRole('dialog');
+    await user.type(within(modal).getByLabelText(/Estimated Monthly Saving/i), '10.123');
+    await user.click(within(modal).getByRole('button', { name: /Save idea/i }));
+
+    expect(await within(modal).findByText(/Title is required/i)).toBeInTheDocument();
+    expect(within(modal).getByText(/max 2 decimals/i)).toBeInTheDocument();
+    expect(postSpy).not.toHaveBeenCalled();
+
+    await user.type(within(modal).getByLabelText(/^Title/i), 'Spot nodes');
+    const amtInput = within(modal).getByLabelText(/Estimated Monthly Saving/i);
+    await user.clear(amtInput);
+    await user.type(amtInput, '3500');
+    await user.click(within(modal).getByRole('button', { name: /Save idea/i }));
+
+    await waitFor(() => {
+      expect(postSpy).toHaveBeenCalledWith(
+        '/savings',
+        expect.objectContaining({
+          project: 'p1',
+          title: 'Spot nodes',
+          estimatedMonthlySaving: 3500,
+          status: 'open',
+        })
+      );
+    });
+
+    await user.click(screen.getByRole('button', { name: /Delete Idle EBS cleanup/i }));
+    const confirmDialog = screen.getByRole('dialog');
+    await user.click(within(confirmDialog).getByRole('button', { name: /^Delete$/i }));
+    await waitFor(() => expect(deleteSpy).toHaveBeenCalledWith('/savings/sav-1'));
+  });
 });

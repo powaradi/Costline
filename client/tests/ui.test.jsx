@@ -1,7 +1,7 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
-import { Button, CommandPalette, Field, Input } from '../src/components/ui';
+import { Button, CommandPalette, ConfirmDialog, Field, Input, Table } from '../src/components/ui';
 import { ThemeProvider, useTheme } from '../src/hooks/use-theme';
 
 describe('UI System Core Components', () => {
@@ -130,5 +130,47 @@ describe('UI System Core Components', () => {
     expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
     expect(window.localStorage.getItem('costline-theme')).toBe('dark');
     expect(toggleBtn).toHaveTextContent('Current: dark');
+  });
+
+  it('supports ConfirmDialog actions and Table sorting + row click', async () => {
+    const user = userEvent.setup();
+    const onConfirm = vi.fn();
+    const onClose = vi.fn();
+    const onSort = vi.fn();
+    const onRowClick = vi.fn();
+
+    render(
+      <div>
+        <ConfirmDialog
+          open
+          onClose={onClose}
+          title="Delete Record"
+          message="Confirm permanent removal?"
+          confirmLabel="Delete now"
+          onConfirm={onConfirm}
+        />
+        <Table
+          caption="Sample costs"
+          sortKey="amount"
+          sortDir="desc"
+          onSort={onSort}
+          onRowClick={onRowClick}
+          columns={[
+            { key: 'service', label: 'Service' },
+            { key: 'amount', label: 'Amount', sortable: true, align: 'right' },
+          ]}
+          data={[{ id: 'r1', service: 'EC2', amount: 1200 }]}
+        />
+      </div>
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Delete now' }));
+    expect(onConfirm).toHaveBeenCalledTimes(1);
+
+    await user.click(screen.getByRole('button', { name: 'Amount' }));
+    expect(onSort).toHaveBeenCalledWith('amount');
+
+    await user.click(screen.getByText('EC2'));
+    expect(onRowClick).toHaveBeenCalledWith({ id: 'r1', service: 'EC2', amount: 1200 });
   });
 });

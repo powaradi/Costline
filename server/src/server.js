@@ -18,12 +18,22 @@ async function startServer() {
 
 async function shutdown(signal) {
   process.stdout.write(`Received ${signal}, shutting down...\n`);
-  if (server) {
-    await new Promise((resolve) => server.close(resolve));
+  try {
+    if (server) {
+      await new Promise((resolve) => server.close(resolve));
+    }
+    await disconnectDb();
+    process.exit(0);
+  } catch (err) {
+    process.stderr.write(`Shutdown error: ${err?.message || err}\n`);
+    process.exit(1);
   }
-  await disconnectDb();
-  process.exit(0);
 }
+
+process.on('unhandledRejection', (err) => {
+  process.stderr.write(`Unhandled promise rejection: ${err?.stack || err}\n`);
+  process.exit(1);
+});
 
 process.on('SIGINT', () => shutdown('SIGINT'));
 process.on('SIGTERM', () => shutdown('SIGTERM'));

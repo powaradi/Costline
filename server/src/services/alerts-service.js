@@ -3,13 +3,14 @@ import { Alert } from '../models/alert.js';
 import { Budget } from '../models/budget.js';
 import { CostEntry } from '../models/cost-entry.js';
 import { Project } from '../models/project.js';
+import { Workspace } from '../models/workspace.js';
 import { AppError } from '../utils/app-error.js';
 import { formatUtcDate, parseMonthRange, parseUtcDate, shiftUtcDays } from '../utils/date.js';
 import {
   burnStatus,
   detectSpike,
-  SPIKE_MIN_AMOUNT_PAISE,
-  SPIKE_MIN_AMOUNT_RUPEES,
+  SPIKE_DEFAULT_MINIMUM_AMOUNT_PAISE,
+  SPIKE_DEFAULT_MULTIPLIER,
 } from '../utils/finance.js';
 import { paiseToRupees } from '../utils/money.js';
 import { buildPaginationMeta } from '../utils/pagination.js';
@@ -136,7 +137,10 @@ async function evaluateBudgetAlerts(workspaceObjectId, workspaceId) {
 }
 
 async function evaluateSpikeAlerts(workspaceObjectId, workspaceId) {
-  const [projects, dailyRows] = await Promise.all([
+  const [workspace, projects, dailyRows] = await Promise.all([
+    Workspace.findOne({ _id: workspaceId })
+      .select('spikeAlertMultiplier spikeAlertMinimumAmountPaise')
+      .lean(),
     Project.find({ workspace: workspaceId }).select('name source').lean(),
     CostEntry.aggregate([
       { $match: { workspace: workspaceObjectId } },
@@ -160,13 +164,19 @@ async function evaluateSpikeAlerts(workspaceObjectId, workspaceId) {
     return;
   }
 
+  // Use ?? so an explicit 0 minimum amount is preserved instead of falling back to the default
+  const multiplier = workspace?.spikeAlertMultiplier ?? SPIKE_DEFAULT_MULTIPLIER;
+  const minAmountPaise =
+    workspace?.spikeAlertMinimumAmountPaise ?? SPIKE_DEFAULT_MINIMUM_AMOUNT_PAISE;
+  const thresholdRupees = paiseToRupees(minAmountPaise);
+
   const projectMap = new Map(projects.map((p) => [p._id.toString(), p]));
   const dailyTotalsMap = new Map(
     dailyRows.map((row) => [`${row._id.project.toString()}:${row._id.dayStr}`, row.dayTotalPaise])
   );
 
   for (const row of dailyRows) {
-    if (row.dayTotalPaise <= SPIKE_MIN_AMOUNT_PAISE) {
+    if (row.dayTotalPaise <= minAmountPaise) {
       continue;
     }
 
@@ -183,7 +193,7 @@ async function evaluateSpikeAlerts(workspaceObjectId, workspaceId) {
       previous7DaysTotalPaise += dailyTotalsMap.get(`${projectId}:${prevDayStr}`) || 0;
     }
 
-    if (!detectSpike(row.dayTotalPaise, previous7DaysTotalPaise, SPIKE_MIN_AMOUNT_PAISE)) {
+    if (!detectSpike(row.dayTotalPaise, previous7DaysTotalPaise, multiplier, minAmountPaise)) {
       continue;
     }
 
@@ -206,7 +216,8 @@ async function evaluateSpikeAlerts(workspaceObjectId, workspaceId) {
       meta: {
         dayTotal: dayTotalRupees,
         previous7DayAverage: prevAvgRupees,
-        threshold: SPIKE_MIN_AMOUNT_RUPEES,
+        threshold: thresholdRupees,
+        multiplier,
       },
       source,
     });

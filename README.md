@@ -29,11 +29,13 @@ A small engineering team needs to record cloud costs from AWS, GCP, Azure, or ot
 - Monthly CSV report export (`GET /reports/monthly.csv`) and deterministic demo data seed/reset (`POST /demo/seed`, `DELETE /demo/reset`) (`server/src/routes/report-routes.js`, `server/src/routes/demo-routes.js`)
 - Get and update per-workspace spike alert thresholds (`GET/PATCH /workspace/settings`) (`server/src/models/workspace.js`, `server/src/routes/workspace-routes.js`, `server/src/controllers/workspace-controller.js`, `server/src/services/workspace-service.js`)
 
-**Implemented (client UI, mock mode with React components & TanStack Query provider):**
+**Implemented (client UI, live API auth with optional mock data mode):**
+- Real API authentication via Axios (`withCredentials: true`, `VITE_API_URL`) and TanStack Query `AuthContext` (`POST /auth/register`, `POST /auth/login`, `POST /auth/logout`, `GET /auth/me`), `401` session clearing/redirect, `422` server validation field mapping, and `VITE_USE_MOCKS=false` default (`client/src/api/client.js`, `client/src/features/auth/auth-context.jsx`, `client/src/pages/login-page.jsx`, `client/src/pages/register-page.jsx`, `client/.env.example`)
+- Route guards (`ProtectedRoute` with loading skeleton and error retry states, plus admin-only `RoleRoute` for `/app/team`) and live user/workspace menu with working logout and role-gated navigation (`client/src/components/auth/protected-route.jsx`, `client/src/components/auth/role-route.jsx`, `client/src/App.jsx`, `client/src/components/layout/app-shell.jsx`)
 - Client routing and workspace shell (`/` landing, `/login`, `/register`, `/app/overview`, `/app/costs`, `/app/projects`, `/app/budgets`, `/app/alerts`, `/app/savings`, `/app/reports`, `/app/team`, `/app/settings`, dev-only `/styleguide`, and 404 page) (`client/src/App.jsx`, `client/src/components/layout/app-shell.jsx`)
 - Ledger-poster design system with light/dark theme toggle persisted in `localStorage` and reduced-motion support (`client/src/styles/tokens.css`, `client/src/styles/index.css`, `client/tailwind.config.js`, `client/src/hooks/use-theme.jsx`, `client/src/hooks/use-reduced-motion.js`)
 - Reusable UI component library (`Button`, `SegmentedLoader`, `Field`, `Input`, `Select`, `Textarea`, `DateRange`, `Card`, `StatCard`, `Badge`, `Table`, `Tabs`, `Progress`, `Modal`, `ConfirmDialog`, `Drawer`, `ToastProvider`, `Skeleton`, `PageSkeleton`, `EmptyState`, `CommandPalette` via `Ctrl/Cmd+K`) (`client/src/components/ui/index.js`)
-- Mock-data workspace with INR formatting, `?state=loading|empty|error|populated` preview states, 3-step CSV import wizard, Cost Details inspector, Recharts 6-month/daily charts, and print-friendly reports (`client/src/mocks/mock-data.jsx`, `client/src/utils/format.js`, `client/src/components/layout/page-state-frame.jsx`, `client/src/pages/*.jsx`)
+- Mock-data fallback (`VITE_USE_MOCKS=true`) and workspace views with INR formatting, `?state=loading|empty|error|populated` preview states, 3-step CSV import wizard, Cost Details inspector, Recharts 6-month/daily charts, and print-friendly reports (`client/src/mocks/mock-data.jsx`, `client/src/utils/format.js`, `client/src/components/layout/page-state-frame.jsx`, `client/src/pages/*.jsx`)
 
 ## Technologies used
 
@@ -62,8 +64,10 @@ All API endpoints are under `/api/v1`, use JSON, and return appropriate status c
 
 The client (`client/src/`) is organized as a Vite + React SPA:
 
+- **api** – Axios client (`withCredentials: true`, `VITE_API_URL`, standard error unwrapping, `401` handler, `422` field error mapping) (`client/src/api/client.js`)
+- **features / auth** – `AuthProvider` and `useAuth` backed by TanStack Query (`/auth/me`, `/auth/login`, `/auth/register`, `/auth/logout`) (`client/src/features/auth/auth-context.jsx`)
 - **pages** – Landing, Login, Register, Overview, Costs, Projects, Budgets, Alerts, Savings, Reports, Team, Settings, dev-only Styleguide, and 404 (`client/src/pages/*.jsx`, routed in `client/src/App.jsx`)
-- **components** – layout shell (`AppShell`, `PageStateFrame`) and reusable UI primitives (`client/src/components/layout/`, `client/src/components/ui/`)
+- **components** – auth route guards (`ProtectedRoute`, `RoleRoute`), layout shell (`AppShell`, `PageStateFrame`), and reusable UI primitives (`client/src/components/auth/`, `client/src/components/layout/`, `client/src/components/ui/`)
 - **hooks / mocks / styles / utils** – theme, reduced-motion, count-up, and query-state hooks (`client/src/hooks/`), in-memory mock store (`client/src/mocks/mock-data.jsx`), design tokens (`client/src/styles/tokens.css`, `client/src/styles/index.css`), and INR formatters (`client/src/utils/format.js`)
 
 ## Setup and installation
@@ -86,7 +90,7 @@ The client (`client/src/`) is organized as a Vite + React SPA:
 | `CLIENT_URL` | Server | `http://localhost:5173` | Allowed CORS origin for the frontend client |
 | `TRUST_PROXY` | Server | `0` | Reverse proxy hop count (`0`–`10`) for Express `trust proxy` |
 | `VITE_API_URL` | Client | `http://localhost:5000/api/v1` | Backend API base URL for the Vite client |
-| `VITE_USE_MOCKS` | Client | `true` | Enables in-memory mock data mode in the client UI |
+| `VITE_USE_MOCKS` | Client | `false` | Defaults to `false`; set `true` to enable in-memory mock data mode in the client UI |
 
 ## How to run the application
 
@@ -114,12 +118,9 @@ The client (`client/src/`) is organized as a Vite + React SPA:
 
 **Login and user credentials:**
 
-- **Client UI mock mode (`client/.env.example`, `VITE_USE_MOCKS=true`)**: `/login` accepts any valid email and non-empty password and loads the `Acme Cloud` mock workspace as `Asha Rao` (`asha@acme.in`, role `admin`) (`client/src/pages/login-page.jsx`, `client/src/mocks/mock-data.jsx`). You can also open `/app/overview` directly via **View demo** on `/` and switch between `admin` and `member` in the top-right user menu (`client/src/components/layout/app-shell.jsx`).
-- **Mock directory accounts (`client/src/mocks/mock-data.jsx`)**:
-  - `asha@acme.in` (`Asha Rao`, `admin`)
-  - `rohan@acme.in` (`Rohan Mehta`, `member`)
-  - `meera@acme.in` (`Meera Nair`, `member`)
-- **Backend API (`server/`)**: No user accounts are pre-seeded in MongoDB. Create an initial workspace and `admin` user via `POST /api/v1/auth/register` (password: 8–128 chars with at least one letter and one number) (`server/src/routes/auth-routes.js`, `server/src/validators/auth-validators.js`).
+- **Default live auth mode (`client/.env.example`, `VITE_USE_MOCKS=false`)**: `/login` and `/register` authenticate against the Express backend (`POST /api/v1/auth/login` and `POST /api/v1/auth/register`) and persist sessions via `httpOnly` cookie + `GET /api/v1/auth/me` (`client/src/features/auth/auth-context.jsx`, `client/src/pages/login-page.jsx`, `client/src/pages/register-page.jsx`).
+- **Backend API (`server/`)**: No user accounts are pre-seeded in MongoDB. Create an initial workspace and `admin` user via `/register` or `POST /api/v1/auth/register` (password: 8–128 chars with at least one letter and one number) (`server/src/routes/auth-routes.js`, `server/src/validators/auth-validators.js`).
+- **Optional client mock mode (`VITE_USE_MOCKS=true`)**: `/login` accepts any valid email and non-empty password and loads the `Acme Cloud` mock workspace as `Asha Rao` (`asha@acme.in`, role `admin`) (`client/src/mocks/mock-data.jsx`). Mock directory accounts include `asha@acme.in` (`admin`), `rohan@acme.in` (`member`), and `meera@acme.in` (`member`), with a mock-only role switcher in the top-right user menu (`client/src/components/layout/app-shell.jsx`).
 
 ## Screenshots and demo
 

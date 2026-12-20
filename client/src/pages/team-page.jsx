@@ -2,17 +2,19 @@ import { Plus, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { PageStateFrame } from '../components/layout/page-state-frame';
 import { Badge, Button, Card, ConfirmDialog, Input, Modal, useToast } from '../components/ui';
+import { useAuth } from '../features/auth/auth-context';
 import { useMockStore } from '../mocks/mock-data';
 
 export function TeamPage() {
-  const { workspace, users, setUsers, user } = useMockStore();
+  const { user } = useAuth();
+  const { workspace, users, setUsers } = useMockStore();
   const { addToast } = useToast();
   const [modalOpen, setModalOpen] = useState(false);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [removeTarget, setRemoveTarget] = useState(null);
 
-  if (user.role !== 'admin') {
+  if (user?.role !== 'admin') {
     return (
       <PageStateFrame
         eyebrow="08 / CLOUD FINANCE"

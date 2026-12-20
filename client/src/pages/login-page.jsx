@@ -1,10 +1,12 @@
 import { zodResolver } from '@hookform/resolvers/zod';
-import { BarChart3, Moon, Sun } from 'lucide-react';
+import { AlertTriangle, BarChart3, Moon, Sun } from 'lucide-react';
 import { useState } from 'react';
 import { useForm } from 'react-hook-form';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { z } from 'zod';
+import { applyServerErrors } from '../api/client';
 import { Button, Input, useToast } from '../components/ui';
+import { useAuth } from '../features/auth/auth-context';
 import { useTheme } from '../hooks/use-theme';
 
 const loginSchema = z.object({
@@ -22,25 +24,53 @@ const ICON_PROPS = {
 
 export function LoginPage() {
   const navigate = useNavigate();
+  const location = useLocation();
   const { addToast } = useToast();
   const { theme, toggleTheme } = useTheme();
-  const [submitting, setSubmitting] = useState(false);
+  const { user, isMockMode, login, isLoggingIn } = useAuth();
+  const [formError, setFormError] = useState('');
 
   const {
     register,
     handleSubmit,
-    formState: { errors },
+    setError,
+    formState: { errors, isSubmitting },
   } = useForm({
     resolver: zodResolver(loginSchema),
     defaultValues: { email: '', password: '' },
   });
 
-  const onSubmit = async (_values) => {
-    setSubmitting(true);
-    await new Promise((r) => setTimeout(r, 250));
-    setSubmitting(false);
-    addToast({ title: 'Signed in', message: 'Loaded Acme Cloud mock workspace.', tone: 'success' });
-    navigate('/app/overview');
+  const fromLocation = location.state?.from;
+  const redirectTo = fromLocation
+    ? `${fromLocation.pathname}${fromLocation.search || ''}${fromLocation.hash || ''}`
+    : '/app/overview';
+
+  if (user && !isMockMode) {
+    return <Navigate to={redirectTo} replace />;
+  }
+
+  const onSubmit = async (values) => {
+    setFormError('');
+    try {
+      const signedInUser = await login(values);
+      const workspaceName =
+        typeof signedInUser?.workspace === 'object'
+          ? signedInUser.workspace?.name
+          : 'your workspace';
+      addToast({
+        title: 'Signed in',
+        message: isMockMode
+          ? 'Loaded Acme Cloud mock workspace.'
+          : `Signed in to ${workspaceName}.`,
+        tone: 'success',
+      });
+      navigate(redirectTo, { replace: true });
+    } catch (err) {
+      const unmapped = applyServerErrors(err, setError, ['email', 'password']);
+      if (unmapped) {
+        setFormError(unmapped);
+      }
+    }
   };
 
   return (
@@ -95,7 +125,24 @@ export function LoginPage() {
             <h2 className="font-display font-black uppercase tracking-[-0.03em] text-4xl">
               LOG IN
             </h2>
-            <p className="font-body text-base text-text/85">Sign in to Acme Cloud.</p>
+            <p className="font-body text-base text-text/85">Sign in to your COSTLINE workspace.</p>
+
+            {formError && (
+              <div
+                role="alert"
+                aria-live="polite"
+                className="bg-surface border-[3px] border-danger shadow-hard-sm p-3 flex items-start gap-2.5"
+              >
+                <AlertTriangle
+                  className="h-5 w-5 text-danger shrink-0 mt-0.5"
+                  strokeWidth={2}
+                  strokeLinecap="square"
+                  strokeLinejoin="miter"
+                  aria-hidden="true"
+                />
+                <p className="font-mono text-xs font-semibold text-danger">{formError}</p>
+              </div>
+            )}
 
             <form onSubmit={handleSubmit(onSubmit)} noValidate className="flex flex-col gap-4">
               <Input
@@ -116,7 +163,12 @@ export function LoginPage() {
                 error={errors.password?.message}
                 {...register('password')}
               />
-              <Button type="submit" variant="primary" loading={submitting} className="w-full mt-1">
+              <Button
+                type="submit"
+                variant="primary"
+                loading={isSubmitting || isLoggingIn}
+                className="w-full mt-1"
+              >
                 Log in
               </Button>
             </form>

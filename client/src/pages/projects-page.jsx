@@ -1,6 +1,15 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Pencil, Plus, Trash2 } from 'lucide-react';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { fetchCosts } from '../api/costs';
+import {
+  createProject,
+  deleteProject,
+  fetchBudgetsByMonth,
+  fetchProjects,
+  updateProject,
+} from '../api/projects';
 import { PageStateFrame } from '../components/layout/page-state-frame';
 import {
   Badge,
@@ -17,24 +26,136 @@ import { useAuth } from '../features/auth/auth-context';
 import { useMockStore } from '../mocks/mock-data';
 import { formatINR } from '../utils/format';
 
+function getCurrentUtcMonth() {
+  return new Date().toISOString().slice(0, 7);
+}
+
+function getMonthSpendLabel(month) {
+  const [year, m] = month.split('-').map(Number);
+  const dt = new Date(Date.UTC(year, (m || 1) - 1, 1));
+  return `${dt.toLocaleString('en-US', { month: 'long', timeZone: 'UTC' })} spend`;
+}
+
 export function ProjectsPage() {
-  const { user } = useAuth();
-  const { projects, setProjects, budgets, costs } = useMockStore();
+  const { user, isMockMode } = useAuth();
+  const { projects: mockProjects, setProjects: setMockProjects, budgets: mockBudgets, costs: mockCosts } =
+    useMockStore();
   const { addToast } = useToast();
+  const queryClient = useQueryClient();
+
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState(null);
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [nameError, setNameError] = useState('');
+  const [descError, setDescError] = useState('');
   const [deleteTarget, setDeleteTarget] = useState(null);
 
   const isAdmin = user?.role === 'admin';
+  const currentMonth = isMockMode ? '2026-12' : getCurrentUtcMonth();
+  const spendSubtitle = getMonthSpendLabel(currentMonth);
+
+  const projectsQuery = useQuery({
+    queryKey: ['projects', 'list'],
+    queryFn: () => fetchProjects({ page: 1, limit: 100 }),
+    enabled: !isMockMode,
+  });
+
+  const budgetsQuery = useQuery({
+    queryKey: ['budgets', currentMonth],
+    queryFn: () => fetchBudgetsByMonth(currentMonth),
+    enabled: !isMockMode,
+  });
+
+  const recentCostsQuery = useQuery({
+    queryKey: ['costs', 'recent-activity'],
+    queryFn: () => fetchCosts({ page: 1, limit: 3, sort: '-date' }),
+    enabled: !isMockMode,
+  });
+
+  const invalidateAll = () => {
+    queryClient.invalidateQueries({ queryKey: ['projects'] });
+    queryClient.invalidateQueries({ queryKey: ['budgets'] });
+    queryClient.invalidateQueries({ queryKey: ['costs'] });
+    queryClient.invalidateQueries({ queryKey: ['analytics'] });
+  };
+
+  const saveMutation = useMutation({
+    mutationFn: ({ id, payload }) => (id ? updateProject(id, payload) : createProject(payload)),
+    onSuccess: () => {
+      invalidateAll();
+    },
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: (id) => deleteProject(id),
+    onSuccess: () => {
+      invalidateAll();
+    },
+  });
+
+  const projectsWithSpend = useMemo(() => {
+    if (isMockMode) {
+      return mockProjects.map((proj) => {
+        const budgetRecord = mockBudgets.find(
+          (b) => b.projectId === proj.id && b.month === currentMonth
+        );
+        const budgetAmt = budgetRecord?.budget ?? 0;
+        const spent = proj.monthSpend ?? 0;
+        const burnPercent = budgetAmt > 0 ? (spent / budgetAmt) * 100 : 0;
+        const burnStatus =
+          budgetAmt <= 0 ? 'ok' : burnPercent >= 100 ? 'over' : burnPercent >= 80 ? 'warning' : 'ok';
+        return {
+          ...proj,
+          spent,
+          budgetAmt,
+          burnPercent,
+          burnStatus,
+        };
+      });
+    }
+
+    const items = projectsQuery.data?.items ?? [];
+    const budgetMap = new Map((budgetsQuery.data ?? []).map((b) => [b.project?.id, b]));
+
+    return items.map((proj) => {
+      const stats = budgetMap.get(proj.id);
+      const budgetAmt = stats?.budget ?? 0;
+      const spent = stats?.spent ?? 0;
+      const burnPercent = stats?.burnPercent ?? 0;
+      const burnStatus = stats?.status ?? 'ok';
+      return {
+        ...proj,
+        spent,
+        budgetAmt,
+        burnPercent,
+        burnStatus,
+      };
+    });
+  }, [isMockMode, mockProjects, mockBudgets, currentMonth, projectsQuery.data, budgetsQuery.data]);
+
+  const recentActivity = useMemo(() => {
+    const sourceCosts = isMockMode ? mockCosts.slice(0, 3) : (recentCostsQuery.data?.items ?? []);
+    return sourceCosts.map((entry) => {
+      const projectName =
+        (entry.project && typeof entry.project === 'object' ? entry.project.name : null) ||
+        entry.projectName ||
+        'Project';
+      return {
+        id: entry.id,
+        date: entry.date,
+        label: `${String(entry.provider || '').toUpperCase()} · ${entry.service}`,
+        detail: `${projectName} logged ${formatINR(entry.amount)} (${entry.environment}).`,
+      };
+    });
+  }, [isMockMode, mockCosts, recentCostsQuery.data]);
 
   const openCreate = () => {
     setEditing(null);
     setName('');
     setDescription('');
     setNameError('');
+    setDescError('');
     setModalOpen(true);
   };
 
@@ -43,59 +164,119 @@ export function ProjectsPage() {
     setName(proj.name);
     setDescription(proj.description || '');
     setNameError('');
+    setDescError('');
     setModalOpen(true);
   };
 
-  const handleSave = (e) => {
+  const handleSave = async (e) => {
     e.preventDefault();
-    if (!name.trim()) {
+    const trimmedName = name.trim();
+    const trimmedDescription = description.trim();
+    if (!trimmedName) {
       setNameError('Project name is required');
       return;
     }
-    if (editing) {
-      setProjects((prev) =>
-        prev.map((p) => (p.id === editing.id ? { ...p, name: name.trim(), description } : p))
-      );
-      addToast({ title: 'Updated', message: `Project ${name.trim()} updated.`, tone: 'success' });
-    } else {
-      setProjects((prev) => [
-        ...prev,
-        { id: `proj-${Date.now()}`, name: name.trim(), description, monthSpend: 0 },
-      ]);
-      addToast({ title: 'Created', message: `Project ${name.trim()} created.`, tone: 'success' });
-    }
-    setModalOpen(false);
-  };
 
-  const handleDelete = () => {
-    const hasCosts = costs.some((c) => c.projectId === deleteTarget.id);
-    if (hasCosts) {
-      addToast({
-        title: '409 Conflict',
-        message: 'Cannot delete a project with existing cost entries.',
-        tone: 'danger',
-      });
-      setDeleteTarget(null);
+    if (isMockMode) {
+      if (editing) {
+        setMockProjects((prev) =>
+          prev.map((p) =>
+            p.id === editing.id ? { ...p, name: trimmedName, description: trimmedDescription } : p
+          )
+        );
+        addToast({ title: 'Updated', message: `Project ${trimmedName} updated.`, tone: 'success' });
+      } else {
+        setMockProjects((prev) => [
+          ...prev,
+          { id: `proj-${Date.now()}`, name: trimmedName, description: trimmedDescription, monthSpend: 0 },
+        ]);
+        addToast({ title: 'Created', message: `Project ${trimmedName} created.`, tone: 'success' });
+      }
+      setModalOpen(false);
       return;
     }
-    setProjects((prev) => prev.filter((p) => p.id !== deleteTarget.id));
-    setDeleteTarget(null);
-    addToast({ title: 'Deleted', message: 'Project removed.', tone: 'success' });
+
+    try {
+      await saveMutation.mutateAsync({
+        id: editing?.id,
+        payload: { name: trimmedName, description: trimmedDescription },
+      });
+      addToast({
+        title: editing ? 'Updated' : 'Created',
+        message: editing ? `Project ${trimmedName} updated.` : `Project ${trimmedName} created.`,
+        tone: 'success',
+      });
+      setModalOpen(false);
+    } catch (err) {
+      if (err?.status === 422 && Array.isArray(err.details)) {
+        for (const issue of err.details) {
+          if (issue.path === 'name') setNameError(issue.message);
+          if (issue.path === 'description') setDescError(issue.message);
+        }
+      } else if (err?.status === 409) {
+        setNameError(err.message || 'A project with this name already exists');
+      } else {
+        addToast({
+          title: 'Save failed',
+          message: err?.message || 'Unable to save project.',
+          tone: 'danger',
+        });
+      }
+    }
   };
 
-  const recentActivity = costs.slice(0, 3).map((entry) => ({
-    id: entry.id,
-    date: entry.date,
-    label: `${entry.provider.toUpperCase()} · ${entry.service}`,
-    detail: `${entry.projectName} logged ${formatINR(entry.amount)} (${entry.environment}).`,
-  }));
+  const handleDelete = async () => {
+    if (!deleteTarget) return;
+
+    if (isMockMode) {
+      const hasCosts = mockCosts.some((c) => c.projectId === deleteTarget.id);
+      if (hasCosts) {
+        addToast({
+          title: '409 Conflict',
+          message: 'Cannot delete a project with existing cost entries.',
+          tone: 'danger',
+        });
+        setDeleteTarget(null);
+        return;
+      }
+      setMockProjects((prev) => prev.filter((p) => p.id !== deleteTarget.id));
+      setDeleteTarget(null);
+      addToast({ title: 'Deleted', message: 'Project removed.', tone: 'success' });
+      return;
+    }
+
+    try {
+      await deleteMutation.mutateAsync(deleteTarget.id);
+      setDeleteTarget(null);
+      addToast({ title: 'Deleted', message: 'Project removed.', tone: 'success' });
+    } catch (err) {
+      setDeleteTarget(null);
+      addToast({
+        title: err?.status === 409 ? '409 Conflict' : 'Delete failed',
+        message: err?.message || 'Unable to delete project.',
+        tone: 'danger',
+      });
+    }
+  };
+
+  const isLoadingPage = !isMockMode && (projectsQuery.isLoading || budgetsQuery.isLoading);
+  const isErrorPage = !isMockMode && (projectsQuery.isError || budgetsQuery.isError);
+  const pageErrorMessage = projectsQuery.error?.message || budgetsQuery.error?.message;
 
   return (
     <PageStateFrame
       eyebrow="03 / CLOUD FINANCE"
       title="PROJECTS"
       subtitle="See what each project costs and who owns its monthly cap."
-      isEmpty={projects.length === 0}
+      isLoading={isLoadingPage}
+      isError={isErrorPage}
+      errorMessage={pageErrorMessage}
+      onRetry={() => {
+        projectsQuery.refetch();
+        budgetsQuery.refetch();
+        recentCostsQuery.refetch();
+      }}
+      isEmpty={!isLoadingPage && !isErrorPage && projectsWithSpend.length === 0}
       emptyTitle="No projects yet"
       emptyDescription="Create a project before logging cloud expenses."
       emptyActionLabel={isAdmin ? 'New project' : undefined}
@@ -116,20 +297,7 @@ export function ProjectsPage() {
       }
     >
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
-        {projects.map((proj, index) => {
-          const budgetRecord = budgets.find(
-            (b) => b.projectId === proj.id && b.month === '2026-12'
-          );
-          const budgetAmt = budgetRecord?.budget ?? 0;
-          const burnPercent = budgetAmt > 0 ? (proj.monthSpend / budgetAmt) * 100 : 0;
-          const burnStatus =
-            budgetAmt <= 0
-              ? 'ok'
-              : burnPercent >= 100
-                ? 'over'
-                : burnPercent >= 80
-                  ? 'warning'
-                  : 'ok';
+        {projectsWithSpend.map((proj, index) => {
           const code = `PRJ-${String(index + 1).padStart(3, '0')}`;
           const headerVariant = index % 3 === 2 ? 'primary' : 'accent';
 
@@ -143,10 +311,10 @@ export function ProjectsPage() {
               </div>
 
               <div className="mono-num text-3xl font-semibold text-text">
-                {formatINR(proj.monthSpend)}
+                {formatINR(proj.spent)}
               </div>
               <p className="font-body italic text-sm text-text/80 pb-3 border-b-[2px] border-border">
-                December spend
+                {spendSubtitle}
               </p>
 
               <div className="mt-3 flex flex-col gap-2 font-mono text-xs">
@@ -159,15 +327,15 @@ export function ProjectsPage() {
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-text/70 uppercase">BUDGET /</span>
                   <span className="mono-num font-semibold text-text">
-                    {budgetAmt > 0 ? formatINR(budgetAmt) : 'Not set'}
+                    {proj.budgetAmt > 0 ? formatINR(proj.budgetAmt) : 'Not set'}
                   </span>
                 </div>
               </div>
 
               <div className="mt-3">
                 <Progress
-                  value={burnPercent}
-                  status={burnStatus}
+                  value={proj.burnPercent}
+                  status={proj.burnStatus}
                   segments={10}
                   label={`${proj.name} budget burn`}
                 />
@@ -249,13 +417,18 @@ export function ProjectsPage() {
             <Button variant="ghost" onClick={() => setModalOpen(false)}>
               Cancel
             </Button>
-            <Button variant="primary" type="submit" form="project-form">
+            <Button
+              variant="primary"
+              type="submit"
+              form="project-form"
+              loading={saveMutation.isPending}
+            >
               {editing ? 'Save' : 'Create'}
             </Button>
           </>
         }
       >
-        <form id="project-form" onSubmit={handleSave} className="flex flex-col gap-4">
+        <form id="project-form" onSubmit={handleSave} noValidate className="flex flex-col gap-4">
           <Input
             label="Project Name"
             required
@@ -270,7 +443,11 @@ export function ProjectsPage() {
           <Textarea
             label="Description"
             value={description}
-            onChange={(e) => setDescription(e.target.value)}
+            onChange={(e) => {
+              setDescription(e.target.value);
+              setDescError('');
+            }}
+            error={descError}
             placeholder="Short summary of services in this project"
           />
         </form>
@@ -282,6 +459,7 @@ export function ProjectsPage() {
         title="Delete Project"
         message={`Delete project "${deleteTarget?.name}"? Projects with existing cost entries cannot be removed.`}
         confirmLabel="Delete"
+        loading={deleteMutation.isPending}
         onConfirm={handleDelete}
       />
     </PageStateFrame>

@@ -1,9 +1,20 @@
 import { zodResolver } from '@hookform/resolvers/zod';
-import { Download, Plus, Trash2, Upload } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { AlertTriangle, Download, Plus, Trash2, Upload } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { useOutletContext, useSearchParams } from 'react-router-dom';
 import { z } from 'zod';
+import { applyServerErrors } from '../api/client';
+import {
+  createCost,
+  deleteCost,
+  downloadImportTemplate,
+  fetchCosts,
+  importCosts,
+  updateCost,
+} from '../api/costs';
+import { fetchProjects } from '../api/projects';
 import { PageStateFrame } from '../components/layout/page-state-frame';
 import {
   Badge,
@@ -12,6 +23,7 @@ import {
   ConfirmDialog,
   DateRange,
   Drawer,
+  EmptyState,
   Input,
   Modal,
   Select,
@@ -23,37 +35,79 @@ import { useAuth } from '../features/auth/auth-context';
 import { useMockStore } from '../mocks/mock-data';
 import { formatINR } from '../utils/format';
 
+function getTodayUtcIso() {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function getTomorrowUtcIso() {
+  const now = new Date();
+  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1))
+    .toISOString()
+    .slice(0, 10);
+}
+
 const costFormSchema = z.object({
-  projectId: z.string().min(1, 'Project is required'),
+  project: z.string().min(1, 'Project is required'),
   provider: z.enum(['AWS', 'GCP', 'Azure', 'Other']),
-  service: z.string().trim().min(1, 'Service is required'),
+  service: z.string().trim().min(1, 'Service is required').max(100, 'Service max 100 chars'),
   environment: z.enum(['prod', 'staging', 'dev']),
-  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD format'),
-  amount: z.coerce.number().positive('Amount must be greater than 0'),
-  notes: z.string().max(500).optional().default(''),
+  date: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD format')
+    .refine((val) => {
+      const parsed = new Date(`${val}T00:00:00.000Z`);
+      return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === val;
+    }, 'Enter a valid calendar date')
+    .refine((val) => val <= getTomorrowUtcIso(), 'Date cannot be later than tomorrow'),
+  amount: z
+    .union([z.string(), z.number()])
+    .transform((val) => (typeof val === 'string' ? val.trim() : String(val)))
+    .refine((val) => val.length > 0, 'Amount is required')
+    .refine((val) => /^\d+(\.\d{1,2})?$/.test(val), 'Enter a valid non-negative amount (max 2 decimals)')
+    .transform((val) => Number(val)),
+  notes: z.string().max(500, 'Notes cannot exceed 500 characters').optional().default(''),
 });
 
 const PAGE_SIZE = 6;
+const VALID_SORTS = new Set(['date', '-date', 'amount', '-amount']);
+const COST_FIELDS = ['project', 'provider', 'service', 'environment', 'date', 'amount', 'notes'];
+
+function normalizeCostRow(entry) {
+  const projectObj =
+    entry?.project && typeof entry.project === 'object' ? entry.project : null;
+  const projectId = projectObj?.id || entry?.projectId || (typeof entry?.project === 'string' ? entry.project : '');
+  const projectName = projectObj?.name || entry?.projectName || 'Unknown';
+  return {
+    ...entry,
+    projectId,
+    projectName,
+  };
+}
 
 export function CostsPage() {
-  const { user } = useAuth();
-  const { costs, setCosts, projects } = useMockStore();
+  const { user, isMockMode } = useAuth();
+  const { costs: mockCosts, setCosts: setMockCosts, projects: mockProjects } = useMockStore();
   const { inspector, setInspector } = useOutletContext() || {};
   const { addToast } = useToast();
+  const queryClient = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
 
-  const [fromDate, setFromDate] = useState('');
-  const [toDate, setToDate] = useState('');
-  const [projectFilter, setProjectFilter] = useState(searchParams.get('project') || '');
-  const [providerFilter, setProviderFilter] = useState('');
-  const [envFilter, setEnvFilter] = useState('');
-  const [queryFilter, setQueryFilter] = useState('');
-  const [sortKey, setSortKey] = useState('date');
-  const [sortDir, setSortDir] = useState('desc');
-  const [page, setPage] = useState(1);
+  const fromDate = searchParams.get('from') || '';
+  const toDate = searchParams.get('to') || '';
+  const projectFilter = searchParams.get('project') || '';
+  const providerFilter = searchParams.get('provider') || '';
+  const envFilter = searchParams.get('environment') || '';
+  const queryFilter = searchParams.get('q') || '';
+  const rawSort = searchParams.get('sort') || '-date';
+  const sort = VALID_SORTS.has(rawSort) ? rawSort : '-date';
+  const sortKey = sort.startsWith('-') ? sort.slice(1) : sort;
+  const sortDir = sort.startsWith('-') ? 'desc' : 'asc';
+  const parsedPage = Number.parseInt(searchParams.get('page') || '1', 10);
+  const page = Number.isFinite(parsedPage) && parsedPage > 0 ? parsedPage : 1;
 
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [editingEntry, setEditingEntry] = useState(null);
+  const [drawerError, setDrawerError] = useState('');
   const [deleteTarget, setDeleteTarget] = useState(null);
 
   const [importOpen, setImportOpen] = useState(false);
@@ -62,40 +116,117 @@ export function CostsPage() {
   const [importError, setImportError] = useState('');
   const [createMissingProjects, setCreateMissingProjects] = useState(false);
   const [dryRunResult, setDryRunResult] = useState(null);
+  const prevActionRef = useRef(null);
+
+  const projectsQuery = useQuery({
+    queryKey: ['projects', 'list'],
+    queryFn: () => fetchProjects({ page: 1, limit: 100 }),
+    enabled: !isMockMode,
+  });
+
+  const projects = useMemo(
+    () => (isMockMode ? mockProjects : (projectsQuery.data?.items ?? [])),
+    [isMockMode, mockProjects, projectsQuery.data]
+  );
+
+  const costsQuery = useQuery({
+    queryKey: [
+      'costs',
+      {
+        from: fromDate,
+        to: toDate,
+        project: projectFilter,
+        provider: providerFilter,
+        environment: envFilter,
+        q: queryFilter,
+        sort,
+        page,
+        limit: PAGE_SIZE,
+      },
+    ],
+    queryFn: () =>
+      fetchCosts({
+        from: fromDate,
+        to: toDate,
+        project: projectFilter,
+        provider: providerFilter,
+        environment: envFilter,
+        q: queryFilter,
+        sort,
+        page,
+        limit: PAGE_SIZE,
+      }),
+    enabled: !isMockMode,
+    placeholderData: keepPreviousData,
+  });
 
   const {
     register,
     handleSubmit,
     reset,
-    formState: { errors },
+    setError,
+    getValues,
+    setValue,
+    formState: { errors, isSubmitting },
   } = useForm({
     resolver: zodResolver(costFormSchema),
     defaultValues: {
-      projectId: projects[0]?.id || '',
+      project: '',
       provider: 'AWS',
       service: '',
       environment: 'prod',
-      date: '2026-12-19',
+      date: getTodayUtcIso(),
       amount: '',
       notes: '',
     },
   });
 
-  useEffect(() => {
-    setProjectFilter(searchParams.get('project') || '');
-    setPage(1);
-  }, [searchParams]);
+  const updateUrlParams = useCallback(
+    (updates, { resetPage = true } = {}) => {
+      const next = new URLSearchParams(searchParams);
+      for (const [key, value] of Object.entries(updates)) {
+        if (value === undefined || value === null || value === '') {
+          next.delete(key);
+        } else {
+          next.set(key, String(value));
+        }
+      }
+      if (resetPage && !Object.prototype.hasOwnProperty.call(updates, 'page')) {
+        next.delete('page');
+      } else if (next.get('page') === '1') {
+        next.delete('page');
+      }
+      if (next.get('sort') === '-date') {
+        next.delete('sort');
+      }
+      setSearchParams(next, { replace: true });
+    },
+    [searchParams, setSearchParams]
+  );
+
+  const clearFilters = useCallback(() => {
+    const next = new URLSearchParams(searchParams);
+    ['from', 'to', 'project', 'provider', 'environment', 'q', 'sort', 'page'].forEach((k) =>
+      next.delete(k)
+    );
+    setSearchParams(next, { replace: true });
+  }, [searchParams, setSearchParams]);
 
   useEffect(() => {
     const action = searchParams.get('action');
+    if (action === prevActionRef.current) {
+      return;
+    }
+    prevActionRef.current = action;
     if (action === 'add') {
       setEditingEntry(null);
+      setDrawerError('');
       reset({
-        projectId: projects[0]?.id || '',
+        project: projectFilter || projects[0]?.id || '',
         provider: 'AWS',
         service: '',
         environment: 'prod',
-        date: '2026-12-19',
+        date: isMockMode ? '2026-12-19' : getTodayUtcIso(),
         amount: '',
         notes: '',
       });
@@ -105,12 +236,21 @@ export function CostsPage() {
       setImportFile(null);
       setImportError('');
       setDryRunResult(null);
+      setCreateMissingProjects(false);
       setImportOpen(true);
     }
-  }, [searchParams, projects, reset]);
+  }, [searchParams, projectFilter, projects, isMockMode, reset]);
 
-  const filtered = useMemo(() => {
-    return costs
+  useEffect(() => {
+    if (drawerOpen && !editingEntry && projects.length > 0 && !getValues('project')) {
+      setValue('project', projectFilter || projects[0].id);
+    }
+  }, [drawerOpen, editingEntry, projects, projectFilter, getValues, setValue]);
+
+  // Mock filtering/pagination fallback (used only when VITE_USE_MOCKS=true)
+  const mockFiltered = useMemo(() => {
+    if (!isMockMode) return [];
+    return mockCosts
       .filter((c) => {
         if (fromDate && c.date < fromDate) return false;
         if (toDate && c.date > toDate) return false;
@@ -130,7 +270,8 @@ export function CostsPage() {
         return sortDir === 'asc' ? cmp : -cmp;
       });
   }, [
-    costs,
+    isMockMode,
+    mockCosts,
     fromDate,
     toDate,
     projectFilter,
@@ -141,25 +282,73 @@ export function CostsPage() {
     sortDir,
   ]);
 
-  const totalAmount = useMemo(
-    () => filtered.reduce((sum, item) => sum + item.amount, 0),
-    [filtered]
+  const totalCount = isMockMode ? mockFiltered.length : (costsQuery.data?.meta?.total ?? 0);
+  const totalPages = Math.max(
+    1,
+    isMockMode
+      ? Math.ceil(mockFiltered.length / PAGE_SIZE)
+      : (costsQuery.data?.meta?.totalPages ?? 1)
+  );
+  const safePage = Math.min(page, totalPages);
+
+  useEffect(() => {
+    const queryResolved = isMockMode || (!costsQuery.isLoading && !costsQuery.isFetching);
+    if (queryResolved && page > totalPages) {
+      updateUrlParams({ page: totalPages }, { resetPage: false });
+    }
+  }, [isMockMode, costsQuery.isLoading, costsQuery.isFetching, page, totalPages, updateUrlParams]);
+
+  const pageItems = useMemo(() => {
+    const rawEntries = isMockMode
+      ? mockFiltered.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE)
+      : (costsQuery.data?.items ?? []);
+    return rawEntries.map(normalizeCostRow);
+  }, [isMockMode, mockFiltered, safePage, costsQuery.data]);
+  const totalAmount = isMockMode
+    ? mockFiltered.reduce((sum, item) => sum + item.amount, 0)
+    : (costsQuery.data?.meta?.totalAmount ?? 0);
+
+  const startIndex = totalCount === 0 ? 0 : (safePage - 1) * PAGE_SIZE + 1;
+  const endIndex = Math.min(safePage * PAGE_SIZE, totalCount);
+  const hasActiveFilters = Boolean(
+    fromDate || toDate || projectFilter || providerFilter || envFilter || queryFilter
   );
 
-  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
-  const safePage = Math.min(page, totalPages);
-  const pageItems = filtered.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
-  const startIndex = filtered.length === 0 ? 0 : (safePage - 1) * PAGE_SIZE + 1;
-  const endIndex = Math.min(safePage * PAGE_SIZE, filtered.length);
+  const invalidateWorkspaceData = useCallback(() => {
+    queryClient.invalidateQueries({ queryKey: ['costs'] });
+    queryClient.invalidateQueries({ queryKey: ['projects'] });
+    queryClient.invalidateQueries({ queryKey: ['budgets'] });
+    queryClient.invalidateQueries({ queryKey: ['analytics'] });
+    queryClient.invalidateQueries({ queryKey: ['alerts'] });
+  }, [queryClient]);
+
+  const saveCostMutation = useMutation({
+    mutationFn: ({ id, payload }) => (id ? updateCost(id, payload) : createCost(payload)),
+    onSuccess: () => {
+      invalidateWorkspaceData();
+    },
+  });
+
+  const deleteCostMutation = useMutation({
+    mutationFn: (id) => deleteCost(id),
+    onSuccess: () => {
+      invalidateWorkspaceData();
+    },
+  });
+
+  const importMutation = useMutation({
+    mutationFn: (args) => importCosts(args),
+  });
 
   const openAddDrawer = () => {
     setEditingEntry(null);
+    setDrawerError('');
     reset({
-      projectId: projects[0]?.id || '',
+      project: projectFilter || projects[0]?.id || '',
       provider: 'AWS',
       service: '',
       environment: 'prod',
-      date: '2026-12-19',
+      date: isMockMode ? '2026-12-19' : getTodayUtcIso(),
       amount: '',
       notes: '',
     });
@@ -167,15 +356,17 @@ export function CostsPage() {
   };
 
   const openEditDrawer = (entry) => {
-    setEditingEntry(entry);
+    const normalized = normalizeCostRow(entry);
+    setEditingEntry(normalized);
+    setDrawerError('');
     reset({
-      projectId: entry.projectId,
-      provider: entry.provider,
-      service: entry.service,
-      environment: entry.environment,
-      date: entry.date,
-      amount: entry.amount,
-      notes: entry.notes || '',
+      project: normalized.projectId,
+      provider: normalized.provider,
+      service: normalized.service,
+      environment: normalized.environment,
+      date: normalized.date,
+      amount: normalized.amount,
+      notes: normalized.notes || '',
     });
     setDrawerOpen(true);
   };
@@ -188,45 +379,8 @@ export function CostsPage() {
     }
   };
 
-  const onSaveCost = (values) => {
-    const proj = projects.find((p) => p.id === values.projectId);
-    if (editingEntry) {
-      const updated = {
-        ...editingEntry,
-        ...values,
-        projectName: proj?.name || editingEntry.projectName,
-      };
-      setCosts((prev) => prev.map((c) => (c.id === editingEntry.id ? updated : c)));
-      if (inspector?.entryId === editingEntry.id) {
-        openInspector(updated);
-      }
-      addToast({ title: 'Updated', message: `${values.service} entry saved.`, tone: 'success' });
-    } else {
-      setCosts((prev) => [
-        {
-          id: `cost-${Date.now()}`,
-          ...values,
-          projectName: proj?.name || 'Project',
-          source: 'manual',
-        },
-        ...prev,
-      ]);
-      addToast({ title: 'Added', message: `${values.service} cost recorded.`, tone: 'success' });
-    }
-    setDrawerOpen(false);
-    closeActionParam();
-  };
-
-  const handleSort = (key) => {
-    if (sortKey === key) {
-      setSortDir((prev) => (prev === 'asc' ? 'desc' : 'asc'));
-    } else {
-      setSortKey(key);
-      setSortDir('desc');
-    }
-  };
-
-  const openInspector = (row) => {
+  const openInspector = (rawRow) => {
+    const row = normalizeCostRow(rawRow);
     setInspector?.({
       entryId: row.id,
       title: 'Cost Details',
@@ -272,6 +426,98 @@ export function CostsPage() {
     });
   };
 
+  const onSaveCost = async (values) => {
+    setDrawerError('');
+
+    if (isMockMode) {
+      const proj = projects.find((p) => p.id === values.project);
+      if (editingEntry) {
+        const updated = {
+          ...editingEntry,
+          ...values,
+          projectId: values.project,
+          projectName: proj?.name || editingEntry.projectName,
+        };
+        setMockCosts((prev) => prev.map((c) => (c.id === editingEntry.id ? updated : c)));
+        if (inspector?.entryId === editingEntry.id) {
+          openInspector(updated);
+        }
+        addToast({ title: 'Updated', message: `${values.service} entry saved.`, tone: 'success' });
+      } else {
+        setMockCosts((prev) => [
+          {
+            id: `cost-${Date.now()}`,
+            ...values,
+            projectId: values.project,
+            projectName: proj?.name || 'Project',
+            source: 'manual',
+          },
+          ...prev,
+        ]);
+        addToast({ title: 'Added', message: `${values.service} cost recorded.`, tone: 'success' });
+      }
+      setDrawerOpen(false);
+      closeActionParam();
+      return;
+    }
+
+    try {
+      const saved = await saveCostMutation.mutateAsync({
+        id: editingEntry?.id,
+        payload: values,
+      });
+      if (editingEntry && inspector?.entryId === editingEntry.id && saved) {
+        openInspector(saved);
+      }
+      addToast({
+        title: editingEntry ? 'Updated' : 'Added',
+        message: editingEntry ? `${values.service} entry saved.` : `${values.service} cost recorded.`,
+        tone: 'success',
+      });
+      setDrawerOpen(false);
+      closeActionParam();
+    } catch (err) {
+      const unmapped = applyServerErrors(err, setError, COST_FIELDS);
+      if (unmapped) {
+        setDrawerError(unmapped);
+      }
+    }
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget) return;
+
+    if (isMockMode) {
+      setMockCosts((prev) => prev.filter((c) => c.id !== deleteTarget.id));
+      if (inspector?.entryId === deleteTarget.id) {
+        setInspector?.(null);
+      }
+      setDeleteTarget(null);
+      addToast({ title: 'Deleted', message: 'Cost entry removed.', tone: 'success' });
+      return;
+    }
+
+    try {
+      await deleteCostMutation.mutateAsync(deleteTarget.id);
+      if (inspector?.entryId === deleteTarget.id) {
+        setInspector?.(null);
+      }
+      setDeleteTarget(null);
+      addToast({ title: 'Deleted', message: 'Cost entry removed.', tone: 'success' });
+    } catch (err) {
+      addToast({
+        title: 'Delete failed',
+        message: err?.message || 'Unable to delete cost entry.',
+        tone: 'danger',
+      });
+    }
+  };
+
+  const handleSort = (key) => {
+    const nextSort = sortKey === key ? (sortDir === 'desc' ? key : `-${key}`) : `-${key}`;
+    updateUrlParams({ sort: nextSort });
+  };
+
   const handleFilePick = (file) => {
     setImportError('');
     setDryRunResult(null);
@@ -289,44 +535,128 @@ export function CostsPage() {
     setImportFile(file);
   };
 
-  const runMockDryRun = () => {
-    setDryRunResult({
-      totalRows: 5,
-      valid: 3,
-      invalid: 2,
-      errors: [
-        { row: 3, field: 'amount', message: 'Amount must have at most 2 decimal places' },
-        { row: 5, field: 'project', message: 'Project "unknown-app" does not exist in workspace' },
-      ],
-    });
-    setImportStep(2);
+  const handleDownloadTemplate = async () => {
+    if (isMockMode) {
+      addToast({
+        title: 'Template',
+        message: 'Downloaded costline-import-template.csv',
+        tone: 'primary',
+      });
+      return;
+    }
+
+    try {
+      const blob = await downloadImportTemplate();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'costline-import-template.csv';
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+      addToast({
+        title: 'Template',
+        message: 'Downloaded costline-import-template.csv',
+        tone: 'primary',
+      });
+    } catch (err) {
+      addToast({
+        title: 'Download failed',
+        message: err?.message || 'Could not download CSV template.',
+        tone: 'danger',
+      });
+    }
   };
 
-  const confirmMockImport = () => {
-    setCosts((prev) => [
-      {
-        id: `cost-csv-${Date.now()}`,
-        date: '2026-12-19',
-        projectId: projects[0]?.id || 'proj-web',
-        projectName: projects[0]?.name || 'web-app',
-        provider: 'AWS',
-        service: 'CloudFront',
-        environment: 'prod',
-        amount: 6420.5,
-        notes: `Imported from ${importFile?.name || 'costs.csv'}`,
-        source: 'csv',
-      },
-      ...prev,
-    ]);
-    setImportOpen(false);
-    setImportStep(1);
-    setImportFile(null);
-    closeActionParam();
-    addToast({
-      title: 'CSV Imported',
-      message: `${dryRunResult?.valid || 3} valid entries added to ledger.`,
-      tone: 'success',
-    });
+  const runDryRun = async () => {
+    setImportError('');
+    if (!importFile) return;
+
+    if (isMockMode) {
+      setDryRunResult({
+        totalRows: 5,
+        valid: 3,
+        invalid: 2,
+        errors: [
+          { row: 3, field: 'amount', message: 'Amount must have at most 2 decimal places' },
+          { row: 5, field: 'project', message: 'Project "unknown-app" does not exist in workspace' },
+        ],
+      });
+      setImportStep(2);
+      return;
+    }
+
+    try {
+      const report = await importMutation.mutateAsync({
+        file: importFile,
+        dryRun: true,
+        createMissingProjects,
+      });
+      setDryRunResult(report);
+      setImportStep(2);
+    } catch (err) {
+      setImportError(err?.message || 'CSV validation failed.');
+    }
+  };
+
+  const confirmImport = async () => {
+    setImportError('');
+    if (!importFile) return;
+
+    if (isMockMode) {
+      setMockCosts((prev) => [
+        {
+          id: `cost-csv-${Date.now()}`,
+          date: '2026-12-19',
+          projectId: projects[0]?.id || 'proj-web',
+          projectName: projects[0]?.name || 'web-app',
+          provider: 'AWS',
+          service: 'CloudFront',
+          environment: 'prod',
+          amount: 6420.5,
+          notes: `Imported from ${importFile?.name || 'costs.csv'}`,
+          source: 'csv',
+        },
+        ...prev,
+      ]);
+      setImportOpen(false);
+      setImportStep(1);
+      setImportFile(null);
+      closeActionParam();
+      addToast({
+        title: 'CSV Imported',
+        message: `${dryRunResult?.valid || 3} valid entries added to ledger.`,
+        tone: 'success',
+      });
+      return;
+    }
+
+    try {
+      const report = await importMutation.mutateAsync({
+        file: importFile,
+        dryRun: false,
+        createMissingProjects,
+      });
+      invalidateWorkspaceData();
+      setImportOpen(false);
+      setImportStep(1);
+      setImportFile(null);
+      setDryRunResult(null);
+      closeActionParam();
+      addToast({
+        title: 'CSV Imported',
+        message: `${report?.imported ?? 0} valid entries added to ledger.`,
+        tone: 'success',
+      });
+    } catch (err) {
+      setImportError(err?.message || 'CSV import failed.');
+      addToast({
+        title: 'Import failed',
+        message: err?.message || 'CSV import failed.',
+        tone: 'danger',
+      });
+    }
   };
 
   const columns = [
@@ -391,12 +721,24 @@ export function CostsPage() {
     },
   ];
 
+  const isLoadingPage = !isMockMode && (costsQuery.isLoading || projectsQuery.isLoading);
+  const isErrorPage = !isMockMode && (costsQuery.isError || projectsQuery.isError);
+  const pageErrorMessage = costsQuery.error?.message || projectsQuery.error?.message;
+  const isTrulyEmpty = !isLoadingPage && !isErrorPage && !hasActiveFilters && totalCount === 0;
+
   return (
     <PageStateFrame
       eyebrow="02 / CLOUD FINANCE"
       title="COST LEDGER"
       subtitle="Review, filter, and record every cloud charge."
-      isEmpty={costs.length === 0}
+      isLoading={isLoadingPage}
+      isError={isErrorPage}
+      errorMessage={pageErrorMessage}
+      onRetry={() => {
+        costsQuery.refetch();
+        projectsQuery.refetch();
+      }}
+      isEmpty={isTrulyEmpty}
       emptyTitle="No cost entries recorded"
       emptyDescription="Add a manual expense or import a cloud billing CSV."
       emptyActionLabel="Add cost"
@@ -411,6 +753,7 @@ export function CostsPage() {
               setImportFile(null);
               setImportError('');
               setDryRunResult(null);
+              setCreateMissingProjects(false);
               setImportOpen(true);
             }}
           >
@@ -437,129 +780,133 @@ export function CostsPage() {
       }
     >
       {/* Marigold-headed Filter Bar Card */}
-      <Card title="Filter Costs" headerVariant="accent" headerMeta="DEC 2026">
+      <Card
+        title="Filter Costs"
+        headerVariant="accent"
+        headerMeta="INR LEDGER"
+        action={
+          hasActiveFilters && (
+            <Button size="sm" variant="ghost" onClick={clearFilters}>
+              Clear filters
+            </Button>
+          )
+        }
+      >
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-6 gap-3">
           <div className="xl:col-span-2">
             <DateRange
               label="Date Range"
               from={fromDate}
               to={toDate}
-              onFromChange={setFromDate}
-              onToChange={setToDate}
+              onFromChange={(val) => updateUrlParams({ from: val })}
+              onToChange={(val) => updateUrlParams({ to: val })}
             />
           </div>
           <Select
             label="Project"
             value={projectFilter}
-            onChange={(e) => {
-              const nextVal = e.target.value;
-              setProjectFilter(nextVal);
-              setPage(1);
-              const nextParams = new URLSearchParams(searchParams);
-              if (nextVal) {
-                nextParams.set('project', nextVal);
-              } else {
-                nextParams.delete('project');
-              }
-              setSearchParams(nextParams, { replace: true });
-            }}
-            placeholder="Project"
+            onChange={(e) => updateUrlParams({ project: e.target.value })}
+            placeholder="All projects"
             options={projects.map((p) => ({ value: p.id, label: p.name }))}
           />
           <Select
             label="Provider"
             value={providerFilter}
-            onChange={(e) => {
-              setProviderFilter(e.target.value);
-              setPage(1);
-            }}
-            placeholder="Provider"
+            onChange={(e) => updateUrlParams({ provider: e.target.value })}
+            placeholder="All providers"
             options={['AWS', 'GCP', 'Azure', 'Other'].map((p) => ({ value: p, label: p }))}
           />
           <Select
             label="Environment"
             value={envFilter}
-            onChange={(e) => {
-              setEnvFilter(e.target.value);
-              setPage(1);
-            }}
-            placeholder="Environment"
+            onChange={(e) => updateUrlParams({ environment: e.target.value })}
+            placeholder="All envs"
             options={['prod', 'staging', 'dev'].map((env) => ({ value: env, label: env }))}
           />
           <Input
             label="Search"
             placeholder="Search costs"
             value={queryFilter}
-            onChange={(e) => {
-              setQueryFilter(e.target.value);
-              setPage(1);
-            }}
+            onChange={(e) => updateUrlParams({ q: e.target.value })}
           />
         </div>
       </Card>
 
-      {/* Cobalt-headed Cost Entries Table Card */}
-      <Card
-        title="Cost Entries"
-        headerVariant="primary"
-        headerMeta={`${String(startIndex).padStart(2, '0')}–${String(endIndex).padStart(2, '0')} / ${String(filtered.length).padStart(2, '0')} ENTRIES`}
-        noPadding
-      >
-        <Table
-          caption="Cloud cost entries"
-          columns={columns}
-          data={pageItems}
-          sortKey={sortKey}
-          sortDir={sortDir}
-          onSort={handleSort}
-          onRowClick={openInspector}
-          className="border-0 shadow-none"
-          footer={
-            <tr>
-              <td colSpan={5} className="px-3 py-3 uppercase">
-                TOTAL · INR
-              </td>
-              <td className="px-3 py-3 text-right mono-num text-base text-primary">
-                {formatINR(totalAmount)}
-              </td>
-              <td />
-            </tr>
-          }
+      {pageItems.length === 0 ? (
+        <EmptyState
+          title="No matching cost entries"
+          description="Try clearing or adjusting your active filters."
+          actionLabel="Clear filters"
+          onAction={clearFilters}
         />
-      </Card>
+      ) : (
+        <>
+          {/* Cobalt-headed Cost Entries Table Card */}
+          <Card
+            title="Cost Entries"
+            headerVariant="primary"
+            headerMeta={`${String(startIndex).padStart(2, '0')}–${String(endIndex).padStart(2, '0')} / ${String(totalCount).padStart(2, '0')} ENTRIES`}
+            noPadding
+          >
+            <Table
+              caption="Cloud cost entries"
+              columns={columns}
+              data={pageItems}
+              sortKey={sortKey}
+              sortDir={sortDir}
+              onSort={handleSort}
+              onRowClick={openInspector}
+              className="border-0 shadow-none"
+              footer={
+                <tr>
+                  <td colSpan={5} className="px-3 py-3 uppercase">
+                    TOTAL · INR
+                  </td>
+                  <td className="px-3 py-3 text-right mono-num text-base text-primary">
+                    {formatINR(totalAmount)}
+                  </td>
+                  <td />
+                </tr>
+              }
+            />
+          </Card>
 
-      {/* Ledger Pagination */}
-      <div className="flex items-center justify-between gap-4">
-        <span className="font-mono text-xs uppercase text-text/80">
-          SHOWING {String(startIndex).padStart(2, '0')}–{String(endIndex).padStart(2, '0')} OF{' '}
-          {String(filtered.length).padStart(2, '0')}
-        </span>
-        <div className="flex items-center gap-2">
-          <Button
-            size="sm"
-            variant="ghost"
-            className="border-[2px] shadow-hard-sm min-w-[40px]"
-            disabled={safePage <= 1}
-            aria-label="Previous page"
-            onClick={() => setPage((p) => Math.max(1, p - 1))}
-          >
-            ‹
-          </Button>
-          <span className="font-mono text-xs font-semibold px-2">
-            {safePage} / {totalPages}
-          </span>
-          <Button
-            size="sm"
-            variant="ghost"
-            className="border-[2px] shadow-hard-sm min-w-[40px]"
-            disabled={safePage >= totalPages}
-            aria-label="Next page"
-            onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-          >
-            ›
-          </Button>
-        </div>
-      </div>
+          {/* Ledger Pagination */}
+          <div className="flex items-center justify-between gap-4">
+            <span className="font-mono text-xs uppercase text-text/80">
+              SHOWING {String(startIndex).padStart(2, '0')}–{String(endIndex).padStart(2, '0')} OF{' '}
+              {String(totalCount).padStart(2, '0')}
+            </span>
+            <div className="flex items-center gap-2">
+              <Button
+                size="sm"
+                variant="ghost"
+                className="border-[2px] shadow-hard-sm min-w-[40px]"
+                disabled={safePage <= 1}
+                aria-label="Previous page"
+                onClick={() => updateUrlParams({ page: Math.max(1, safePage - 1) }, { resetPage: false })}
+              >
+                ‹
+              </Button>
+              <span className="font-mono text-xs font-semibold px-2">
+                {safePage} / {totalPages}
+              </span>
+              <Button
+                size="sm"
+                variant="ghost"
+                className="border-[2px] shadow-hard-sm min-w-[40px]"
+                disabled={safePage >= totalPages}
+                aria-label="Next page"
+                onClick={() =>
+                  updateUrlParams({ page: Math.min(totalPages, safePage + 1) }, { resetPage: false })
+                }
+              >
+                ›
+              </Button>
+            </div>
+          </div>
+        </>
+      )}
 
       {/* Add / Edit Drawer */}
       <Drawer
@@ -582,7 +929,12 @@ export function CostsPage() {
             >
               Cancel
             </Button>
-            <Button variant="primary" type="submit" form="cost-drawer-form">
+            <Button
+              variant="primary"
+              type="submit"
+              form="cost-drawer-form"
+              loading={isSubmitting || saveCostMutation.isPending}
+            >
               {editingEntry ? 'Save changes' : 'Save cost'}
             </Button>
           </>
@@ -591,17 +943,37 @@ export function CostsPage() {
         <p className="font-body text-sm text-text/85 mb-4">
           Record a charge in your workspace ledger.
         </p>
+
+        {drawerError && (
+          <div
+            role="alert"
+            aria-live="polite"
+            className="mb-4 bg-surface border-[3px] border-danger shadow-hard-sm p-3 flex items-start gap-2.5"
+          >
+            <AlertTriangle
+              className="h-5 w-5 text-danger shrink-0 mt-0.5"
+              strokeWidth={2}
+              strokeLinecap="square"
+              strokeLinejoin="miter"
+              aria-hidden="true"
+            />
+            <p className="font-mono text-xs font-semibold text-danger">{drawerError}</p>
+          </div>
+        )}
+
         <form
           id="cost-drawer-form"
           onSubmit={handleSubmit(onSaveCost)}
+          noValidate
           className="flex flex-col gap-4"
         >
           <Select
             label="Project"
             required
+            placeholder="Select a project"
             options={projects.map((p) => ({ value: p.id, label: p.name }))}
-            error={errors.projectId?.message}
-            {...register('projectId')}
+            error={errors.project?.message}
+            {...register('project')}
           />
           <Select
             label="Provider"
@@ -656,12 +1028,8 @@ export function CostsPage() {
         title="Delete Cost Entry"
         message={`Delete ${deleteTarget?.service} (${formatINR(deleteTarget?.amount)}) from ${deleteTarget?.date}?`}
         confirmLabel="Delete entry"
-        onConfirm={() => {
-          setCosts((prev) => prev.filter((c) => c.id !== deleteTarget.id));
-          setDeleteTarget(null);
-          setInspector?.(null);
-          addToast({ title: 'Deleted', message: 'Cost entry removed.', tone: 'success' });
-        }}
+        loading={deleteCostMutation.isPending}
+        onConfirm={handleConfirmDelete}
       />
 
       {/* 3-Step CSV Import Wizard */}
@@ -676,10 +1044,21 @@ export function CostsPage() {
         footer={
           importStep === 1 ? (
             <>
-              <Button variant="ghost" onClick={() => setImportOpen(false)}>
+              <Button
+                variant="ghost"
+                onClick={() => {
+                  setImportOpen(false);
+                  closeActionParam();
+                }}
+              >
                 Cancel
               </Button>
-              <Button variant="primary" disabled={!importFile} onClick={runMockDryRun}>
+              <Button
+                variant="primary"
+                disabled={!importFile}
+                loading={importMutation.isPending}
+                onClick={runDryRun}
+              >
                 Run Dry Check
               </Button>
             </>
@@ -700,7 +1079,8 @@ export function CostsPage() {
               <Button
                 variant="primary"
                 disabled={!dryRunResult || dryRunResult.valid === 0}
-                onClick={confirmMockImport}
+                loading={importMutation.isPending}
+                onClick={confirmImport}
               >
                 Import {dryRunResult?.valid || 0} Valid Rows
               </Button>
@@ -750,6 +1130,7 @@ export function CostsPage() {
                 <input
                   type="file"
                   accept=".csv,text/csv"
+                  aria-label="CSV file upload"
                   className="sr-only"
                   onChange={(e) => {
                     handleFilePick(e.target.files?.[0]);
@@ -767,13 +1148,7 @@ export function CostsPage() {
                   size="sm"
                   variant="ghost"
                   className="border-[2px] shadow-hard-sm"
-                  onClick={() =>
-                    addToast({
-                      title: 'Template',
-                      message: 'Downloaded costline-import-template.csv',
-                      tone: 'primary',
-                    })
-                  }
+                  onClick={handleDownloadTemplate}
                 >
                   <Download
                     className="h-4 w-4"
@@ -823,16 +1198,22 @@ export function CostsPage() {
                 <p className="mono-num text-2xl font-semibold">{dryRunResult.invalid}</p>
               </div>
             </div>
-            <Table
-              caption="CSV dry-run row errors"
-              rowKey={(r) => `${r.row}-${r.field}`}
-              columns={[
-                { key: 'row', label: 'Row' },
-                { key: 'field', label: 'Field' },
-                { key: 'message', label: 'Message' },
-              ]}
-              data={dryRunResult.errors}
-            />
+            {dryRunResult.errors?.length > 0 ? (
+              <Table
+                caption="CSV dry-run row errors"
+                rowKey={(r, idx) => `${r.row}-${r.field}-${idx}`}
+                columns={[
+                  { key: 'row', label: 'Row' },
+                  { key: 'field', label: 'Field' },
+                  { key: 'message', label: 'Message' },
+                ]}
+                data={dryRunResult.errors}
+              />
+            ) : (
+              <p className="font-body text-sm text-success font-medium">
+                All rows passed validation with zero errors.
+              </p>
+            )}
           </div>
         )}
 
@@ -843,6 +1224,11 @@ export function CostsPage() {
               {dryRunResult.valid} valid rows from <strong>{importFile?.name}</strong> will be
               inserted. {dryRunResult.invalid} invalid rows will be skipped.
             </p>
+            {importError && (
+              <p role="alert" className="font-mono text-xs text-danger mt-2">
+                {importError}
+              </p>
+            )}
           </div>
         )}
       </Modal>

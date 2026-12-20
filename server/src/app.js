@@ -4,11 +4,18 @@ import express from 'express';
 import helmet from 'helmet';
 import morgan from 'morgan';
 import { env } from './config/env.js';
+import { csrfOriginGuard } from './middleware/csrf.js';
 import { errorHandler } from './middleware/error-handler.js';
 import { notFound } from './middleware/not-found.js';
+import { apiRateLimiter } from './middleware/rate-limiter.js';
 import apiRoutes from './routes/index.js';
 
 const app = express();
+
+app.disable('x-powered-by');
+if (env.TRUST_PROXY > 0) {
+  app.set('trust proxy', env.TRUST_PROXY);
+}
 
 app.use(helmet());
 app.use(
@@ -24,7 +31,7 @@ if (env.NODE_ENV === 'development') {
   app.use(morgan('dev'));
 }
 
-app.use('/api/v1', apiRoutes);
+app.use('/api/v1', apiRateLimiter, csrfOriginGuard, apiRoutes);
 
 app.use(notFound);
 app.use(errorHandler);

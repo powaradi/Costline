@@ -3,6 +3,7 @@ import { z } from 'zod';
 export const passwordSchema = z
   .string()
   .min(8, 'Password must be at least 8 characters long')
+  .max(128, 'Password cannot exceed 128 characters')
   .regex(/[a-zA-Z]/, 'Password must contain at least one letter')
   .regex(/\d/, 'Password must contain at least one number');
 
@@ -15,5 +16,5 @@ export const registerSchema = z.object({
 
 export const loginSchema = z.object({
   email: z.string().trim().email('Valid email is required').toLowerCase(),
-  password: z.string().min(1, 'Password is required'),
+  password: z.string().min(1, 'Password is required').max(128, 'Password cannot exceed 128 characters'),
 });

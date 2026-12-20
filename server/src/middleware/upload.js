@@ -8,7 +8,6 @@ const ALLOWED_CSV_MIME_TYPES = new Set([
   'application/csv',
   'application/vnd.ms-excel',
   'text/plain',
-  'application/octet-stream',
 ]);
 
 const upload = multer({
@@ -18,7 +17,7 @@ const upload = multer({
   },
   fileFilter(_req, file, cb) {
     const ext = path.extname(file.originalname || '').toLowerCase();
-    const mimeOk = !file.mimetype || ALLOWED_CSV_MIME_TYPES.has(file.mimetype.toLowerCase());
+    const mimeOk = Boolean(file.mimetype) && ALLOWED_CSV_MIME_TYPES.has(file.mimetype.toLowerCase());
 
     if (ext !== '.csv' || !mimeOk) {
       return cb(new AppError(400, 'INVALID_FILE_TYPE', 'Only .csv files are allowed'));

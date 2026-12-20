@@ -191,7 +191,26 @@ export async function deleteCost(workspaceId, costId) {
 }
 
 export async function importCosts(workspaceId, fileBuffer, { dryRun, createMissingProjects }) {
+  if (fileBuffer.includes(0)) {
+    throw new AppError(400, 'INVALID_FILE_TYPE', 'Only UTF-8 text .csv files are allowed');
+  }
+
   const csvText = fileBuffer.toString('utf8').replace(/^\uFEFF/, '');
+  // Fast pre-guard before allocating parsed row objects for oversized newline-dense files
+  let newlineCount = 0;
+  for (let idx = 0; idx < csvText.length; idx += 1) {
+    if (csvText.charCodeAt(idx) === 10) {
+      newlineCount += 1;
+      if (newlineCount > MAX_CSV_ROWS * 4) {
+        throw new AppError(
+          400,
+          'TOO_MANY_ROWS',
+          `CSV exceeds the maximum limit of ${MAX_CSV_ROWS} rows`
+        );
+      }
+    }
+  }
+
   const parsed = Papa.parse(csvText, {
     header: true,
     skipEmptyLines: false,

@@ -1,0 +1,226 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  *,
+  *::before,
+  *::after {
+    border-radius: 0 !important;
+  }
+
+  html {
+    font-size: 16px;
+  }
+
+  body {
+    margin: 0;
+    background-color: var(--bg);
+    color: var(--text);
+    font-family: var(--font-body);
+    font-size: 1rem;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  :where(a, button, input, select, textarea, [tabindex]):focus-visible {
+    outline: 3px solid var(--primary);
+    outline-offset: 2px;
+  }
+}
+
+.page-title {
+  font-family: var(--font-display);
+  font-weight: 900;
+  text-transform: uppercase;
+  letter-spacing: -0.02em;
+  font-size: clamp(2.25rem, 5vw, 4rem);
+  line-height: 1.02;
+}
+
+.section-title {
+  font-family: var(--font-display);
+  font-weight: 900;
+  text-transform: uppercase;
+  letter-spacing: -0.02em;
+  font-size: 1.5rem;
+  line-height: 1.15;
+}
+
+.mono-num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Native <dialog> top-layer backdrop and scroll containment */
+dialog {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--text);
+  max-width: none;
+  max-height: none;
+}
+
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+  background: rgb(18 24 38 / 0.7);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+/* Responsive stacked cards on mobile (< 768px) */
+@media (max-width: 767px) {
+  .responsive-ledger-table thead,
+  .responsive-ledger-table tfoot {
+    display: none;
+  }
+
+  .responsive-ledger-table,
+  .responsive-ledger-table tbody,
+  .responsive-ledger-table tr,
+  .responsive-ledger-table td {
+    display: block;
+    width: 100%;
+  }
+
+  .responsive-ledger-table tbody tr {
+    border: 2px solid var(--border);
+    background-color: var(--surface);
+    box-shadow: var(--shadow-hard-sm);
+    margin-bottom: 0.75rem;
+    padding: 0.75rem;
+  }
+
+  .responsive-ledger-table tbody td {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 0.35rem 0;
+    border-bottom: 1px solid var(--surface-2);
+    text-align: right;
+  }
+
+  .responsive-ledger-table tbody td:last-child {
+    border-bottom: 0;
+  }
+
+  .responsive-ledger-table tbody td::before {
+    content: attr(data-label);
+    font-family: var(--font-mono);
+    font-size: 0.75rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--text);
+    opacity: 0.78;
+    text-align: left;
+  }
+}
+
+/* Motion — strictly opt-in under prefers-reduced-motion: no-preference */
+@keyframes costline-slide-up {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes costline-drawer-in {
+  from {
+    opacity: 0;
+    transform: translateX(24px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes costline-toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(-10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes costline-block-pulse {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .animate-page-enter > * {
+    animation: costline-slide-up 180ms ease-out both;
+  }
+
+  .animate-page-enter > *:nth-child(1) {
+    animation-delay: 0ms;
+  }
+  .animate-page-enter > *:nth-child(2) {
+    animation-delay: 40ms;
+  }
+  .animate-page-enter > *:nth-child(3) {
+    animation-delay: 80ms;
+  }
+  .animate-page-enter > *:nth-child(4) {
+    animation-delay: 120ms;
+  }
+  .animate-page-enter > *:nth-child(5) {
+    animation-delay: 160ms;
+  }
+
+  .animate-drawer-in {
+    animation: costline-drawer-in 180ms ease-out both;
+  }
+
+  .animate-toast-in {
+    animation: costline-toast-in 180ms ease-out both;
+  }
+
+  .loader-block-1 {
+    animation: costline-block-pulse 800ms steps(1, end) infinite 0ms;
+  }
+  .loader-block-2 {
+    animation: costline-block-pulse 800ms steps(1, end) infinite 150ms;
+  }
+  .loader-block-3 {
+    animation: costline-block-pulse 800ms steps(1, end) infinite 300ms;
+  }
+  .loader-block-4 {
+    animation: costline-block-pulse 800ms steps(1, end) infinite 450ms;
+  }
+}
+
+@media print {
+  .no-print {
+    display: none !important;
+  }
+
+  body {
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
+
+  .print-reset {
+    box-shadow: none !important;
+    border-color: #000000 !important;
+  }
+}

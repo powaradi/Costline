@@ -1,12 +1,22 @@
+import bcrypt from 'bcryptjs';
 import { Alert } from '../models/alert.js';
 import { Budget } from '../models/budget.js';
 import { CostEntry } from '../models/cost-entry.js';
 import { Project } from '../models/project.js';
 import { Saving } from '../models/saving.js';
+import { User } from '../models/user.js';
+import { Workspace } from '../models/workspace.js';
 import { getCurrentUtcMonth, shiftUtcDays } from '../utils/date.js';
 import * as alertsService from './alerts-service.js';
 
 const DEMO_SEED = 20261219;
+const BCRYPT_ROUNDS = 10;
+
+export const DEMO_WORKSPACE_NAME = 'Costline Demo Workspace';
+export const DEMO_ADMIN_EMAIL = 'demo@costline.local';
+export const DEMO_ADMIN_PASSWORD = process.env.DEMO_ADMIN_PASSWORD || 'Demo@12345'; // Local demo only
+export const DEMO_MEMBER_EMAIL = 'member@costline.local';
+export const DEMO_MEMBER_PASSWORD = process.env.DEMO_MEMBER_PASSWORD || 'Member@12345'; // Local demo only
 
 // Deterministic Mulberry32 PRNG so demo data is reproducible across runs
 function createSeededRng(seed) {
@@ -235,5 +245,92 @@ export async function seedDemoData(workspaceId) {
     budgetsCreated,
     savingsCreated: savingsDocs.length,
     openAlerts: alertsCount,
+  };
+}
+
+/**
+ * Idempotently ensures a local demo workspace, admin user, and member user exist,
+ * then clears and recreates only `source: 'demo'` records via `seedDemoData`.
+ */
+export async function seedDemoWorkspace({ nodeEnv = process.env.NODE_ENV } = {}) {
+  if (nodeEnv === 'production') {
+    throw new Error('Refusing to run demo seed script when NODE_ENV is production');
+  }
+
+  let adminUser = await User.findOne({ email: DEMO_ADMIN_EMAIL }).lean();
+  let workspaceDoc = adminUser?.workspace
+    ? await Workspace.findOne({ _id: adminUser.workspace }).lean()
+    : null;
+
+  let memberUser = await User.findOne({ email: DEMO_MEMBER_EMAIL }).lean();
+  if (!workspaceDoc && memberUser?.workspace) {
+    workspaceDoc = await Workspace.findOne({ _id: memberUser.workspace }).lean();
+  }
+
+  if (!workspaceDoc) {
+    workspaceDoc = await Workspace.create({
+      name: DEMO_WORKSPACE_NAME,
+      currency: 'INR',
+    });
+  }
+
+  const workspaceId = workspaceDoc._id;
+
+  if (!adminUser) {
+    const passwordHash = await bcrypt.hash(DEMO_ADMIN_PASSWORD, BCRYPT_ROUNDS);
+    adminUser = await User.create({
+      name: 'Demo Admin',
+      email: DEMO_ADMIN_EMAIL,
+      passwordHash,
+      role: 'admin',
+      mustChangePassword: false,
+      workspace: workspaceId,
+    });
+  } else if (String(adminUser.workspace) !== String(workspaceId)) {
+    await User.updateOne({ _id: adminUser._id }, { $set: { workspace: workspaceId } });
+  }
+
+  if (!memberUser) {
+    const passwordHash = await bcrypt.hash(DEMO_MEMBER_PASSWORD, BCRYPT_ROUNDS);
+    memberUser = await User.create({
+      name: 'Demo Member',
+      email: DEMO_MEMBER_EMAIL,
+      passwordHash,
+      role: 'member',
+      mustChangePassword: false,
+      workspace: workspaceId,
+    });
+  } else if (String(memberUser.workspace) !== String(workspaceId)) {
+    await User.updateOne({ _id: memberUser._id }, { $set: { workspace: workspaceId } });
+  }
+
+  await seedDemoData(workspaceId);
+
+  const [workspaces, users, projects, costEntries, budgets, alerts, savings] = await Promise.all([
+    Workspace.countDocuments({ _id: workspaceId }),
+    User.countDocuments({ workspace: workspaceId }),
+    Project.countDocuments({ workspace: workspaceId }),
+    CostEntry.countDocuments({ workspace: workspaceId }),
+    Budget.countDocuments({ workspace: workspaceId }),
+    Alert.countDocuments({ workspace: workspaceId }),
+    Saving.countDocuments({ workspace: workspaceId }),
+  ]);
+
+  return {
+    workspaceId: workspaceId.toString(),
+    workspaceName: workspaceDoc.name,
+    logins: [
+      { email: DEMO_ADMIN_EMAIL, role: 'admin' },
+      { email: DEMO_MEMBER_EMAIL, role: 'member' },
+    ],
+    counts: {
+      workspaces,
+      users,
+      projects,
+      costEntries,
+      budgets,
+      alerts,
+      savings,
+    },
   };
 }

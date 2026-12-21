@@ -192,8 +192,9 @@ export function TeamPage() {
   const isErrorPage = !isMockMode && usersQuery.isError;
 
   return (
-    <PageStateFrame
-      eyebrow="08 / CLOUD FINANCE"
+    <>
+      <PageStateFrame
+        eyebrow="08 / CLOUD FINANCE"
       title="TEAM ACCESS"
       subtitle="Manage workspace members and their permissions."
       isLoading={isLoadingPage}
@@ -280,6 +281,7 @@ export function TeamPage() {
           </div>
         </Card>
       </div>
+    </PageStateFrame>
 
       <Modal
         open={modalOpen}
@@ -346,6 +348,6 @@ export function TeamPage() {
         loading={deleteMemberMutation.isPending}
         onConfirm={handleConfirmDelete}
       />
-    </PageStateFrame>
+    </>
   );
 }

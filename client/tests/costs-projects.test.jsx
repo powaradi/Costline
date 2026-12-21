@@ -495,4 +495,43 @@ describe('TASK C2: Costs and Projects Real API Integration', () => {
       );
     });
   });
+
+  it('opens New project dialog on empty ProjectsPage and opens Import CSV / Add cost (with no-project message) on empty CostsPage', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(apiClient, 'get').mockImplementation((url) => {
+      if (url === '/auth/me') return Promise.resolve({ data: { data: { user: ADMIN_USER } } });
+      if (url === '/projects') return Promise.resolve({ data: { data: [], meta: { total: 0 } } });
+      if (url === '/budgets') return Promise.resolve({ data: { data: [] } });
+      if (url === '/costs') {
+        return Promise.resolve({
+          data: { data: [], meta: { page: 1, limit: 6, total: 0, totalPages: 1, totalAmount: 0 } },
+        });
+      }
+      return Promise.reject(new Error(`Unexpected GET ${url}`));
+    });
+
+    const { unmount } = renderCostsAndProjects({ initialEntries: ['/app/projects'] });
+    expect(await screen.findByText(/No projects yet/i)).toBeInTheDocument();
+
+    // Empty-state "New project" button (and header "New Project") must open the modal
+    await user.click(screen.getAllByRole('button', { name: /New project/i })[0]);
+    const projectDialog = await screen.findByRole('dialog');
+    expect(within(projectDialog).getByLabelText(/Project Name/i)).toBeInTheDocument();
+
+    unmount();
+
+    renderCostsAndProjects({ initialEntries: ['/app/costs'] });
+    expect(await screen.findByText(/No cost entries recorded/i)).toBeInTheDocument();
+
+    // "Import CSV" must open the 3-step CSV import modal even when workspace has 0 costs/projects
+    await user.click(screen.getByRole('button', { name: /Import CSV/i }));
+    const importDialog = await screen.findByRole('dialog');
+    expect(within(importDialog).getByText(/Import Costs — Step 1 of 3/i)).toBeInTheDocument();
+    await user.click(within(importDialog).getByRole('button', { name: /Cancel/i }));
+
+    // "Add cost" must open the drawer and show a clear "create a project first" message
+    await user.click(screen.getAllByRole('button', { name: /Add cost/i })[0]);
+    const costDrawer = await screen.findByRole('dialog');
+    expect(within(costDrawer).getByText(/create a project first/i)).toBeInTheDocument();
+  });
 });

@@ -9,6 +9,7 @@ export async function listUsers(req, res) {
 
 export async function createUser(req, res) {
   const result = await userService.createMember(req.user.workspace, req.body);
+  res.set('Cache-Control', 'no-store');
   res.status(201).json({ data: result });
 }
 

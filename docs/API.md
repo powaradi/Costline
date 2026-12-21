@@ -111,17 +111,34 @@ curl -i -b cookies.txt "http://localhost:5000/api/v1/users?page=1&limit=20"
 ---
 
 ### `POST /users`
-Create a `member` user in the current workspace with a temporary password. If `password` is omitted, the server generates a random temporary password and returns `temporaryPassword` in `data`.
+Create a `member` user in the current workspace with a temporary password. If `password` is omitted, the server generates a random temporary password and returns `temporaryPassword` once in `data` with response header `Cache-Control: no-store`.
 
 ```bash
 curl -i -b cookies.txt -X POST http://localhost:5000/api/v1/users \
   -H "Content-Type: application/json" \
   -d '{
     "name": "Dev Member",
-    "email": "dev@acme.in",
-    "password": "TempPass1"
+    "email": "dev@acme.in"
   }'
 ```
+
+**Response (`201 Created`, header `Cache-Control: no-store`)**
+```json
+{
+  "data": {
+    "user": {
+      "id": "6610a1b2c3d4e5f600000002",
+      "name": "Dev Member",
+      "email": "dev@acme.in",
+      "role": "member",
+      "mustChangePassword": true,
+      "workspace": "6610a1b2c3d4e5f600000001"
+    },
+    "temporaryPassword": "a1b2c3d4e5f6A1"
+  }
+}
+```
+*(When `password` is explicitly provided, `temporaryPassword` is omitted and `mustChangePassword` is `false`.)*
 
 **Responses**: `201 Created`, `401 UNAUTHORIZED`, `403 FORBIDDEN`, `409 CONFLICT`, `422 VALIDATION_ERROR`.
 

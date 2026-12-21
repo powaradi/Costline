@@ -631,4 +631,135 @@ describe('TASK C3: Remaining Pages API Integration', () => {
     await user.click(within(confirmDialog).getByRole('button', { name: /^Delete$/i }));
     await waitFor(() => expect(deleteSpy).toHaveBeenCalledWith('/savings/sav-1'));
   });
+
+  it('shows masked temporary password dialog for auto-generated member with Show/Copy/Done & Escape clear, and skips it for manual password', async () => {
+    const user = userEvent.setup();
+    const writeTextSpy = vi
+      .spyOn(navigator.clipboard, 'writeText')
+      .mockResolvedValue(undefined);
+
+    vi.spyOn(apiClient, 'get').mockImplementation((url) => {
+      if (url === '/auth/me') return Promise.resolve({ data: { data: { user: ADMIN_USER } } });
+      if (url === '/alerts/count') return Promise.resolve({ data: { data: { count: 0 } } });
+      if (url === '/users') {
+        return Promise.resolve({
+          data: {
+            data: [{ id: 'usr-1', name: 'Asha Rao', email: 'asha@acme.in', role: 'admin', createdAt: '2026-12-01' }],
+            meta: { total: 1, page: 1, limit: 100, totalPages: 1 },
+          },
+        });
+      }
+      return Promise.reject(new Error(`Unexpected GET ${url}`));
+    });
+
+    const postSpy = vi
+      .spyOn(apiClient, 'post')
+      .mockResolvedValueOnce({
+        data: {
+          data: {
+            user: { id: 'usr-2', name: 'Kavya Sharma', email: 'kavya@acme.in', role: 'member' },
+            temporaryPassword: 'GeneratedPass1A',
+          },
+        },
+      })
+      .mockResolvedValueOnce({
+        data: {
+          data: {
+            user: { id: 'usr-3', name: 'Manual User', email: 'manual@acme.in', role: 'member' },
+          },
+        },
+      });
+
+    const { unmount } = renderAppRoute('/app/team');
+    expect(await screen.findByText('asha@acme.in')).toBeInTheDocument();
+
+    // 1. Auto-generated password -> opens Temporary Password dialog
+    await user.click(screen.getByRole('button', { name: /Invite/i }));
+    const inviteDialog = screen.getByRole('dialog');
+    await user.type(within(inviteDialog).getByLabelText(/^Name/i), 'Kavya Sharma');
+    await user.type(within(inviteDialog).getByLabelText(/^Email/i), 'kavya@acme.in');
+    await user.click(within(inviteDialog).getByRole('button', { name: /Create member/i }));
+
+    await waitFor(() => {
+      expect(postSpy).toHaveBeenNthCalledWith(1, '/users', {
+        name: 'Kavya Sharma',
+        email: 'kavya@acme.in',
+      });
+    });
+
+    const tempDialog = await screen.findByRole('dialog', { name: /Temporary Password/i });
+    expect(within(tempDialog).getByText('Kavya Sharma')).toBeInTheDocument();
+    expect(within(tempDialog).getByText('kavya@acme.in')).toBeInTheDocument();
+    expect(within(tempDialog).getByText(/will not be shown again/i)).toBeInTheDocument();
+
+    // Hidden by default -> Show toggles to text -> Hide toggles back to password
+    const pwdInput = within(tempDialog).getByLabelText(/^Temporary Password$/i);
+    expect(pwdInput).toHaveAttribute('type', 'password');
+    expect(pwdInput).toHaveValue('GeneratedPass1A');
+
+    await user.click(within(tempDialog).getByRole('button', { name: /^Show$/i }));
+    expect(pwdInput).toHaveAttribute('type', 'text');
+
+    await user.click(within(tempDialog).getByRole('button', { name: /^Hide$/i }));
+    expect(pwdInput).toHaveAttribute('type', 'password');
+
+    // Copy calls clipboard and announces 'Copied' via aria-live status
+    await user.click(within(tempDialog).getByRole('button', { name: /^Copy$/i }));
+    expect(writeTextSpy).toHaveBeenCalledWith('GeneratedPass1A');
+    const liveStatus = within(tempDialog).getByRole('status');
+    expect(liveStatus).toHaveAttribute('aria-live', 'polite');
+    expect(liveStatus).toHaveTextContent('Copied');
+
+    // Closing with Done removes dialog & password from DOM
+    await user.click(within(tempDialog).getByRole('button', { name: /^Done$/i }));
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: /Temporary Password/i })).not.toBeInTheDocument();
+      expect(screen.queryByDisplayValue('GeneratedPass1A')).not.toBeInTheDocument();
+    });
+
+    // 2. Manual password path -> does NOT open Temporary Password dialog
+    await user.click(screen.getByRole('button', { name: /Invite/i }));
+    const manualDialog = screen.getByRole('dialog', { name: /Invite Workspace Member/i });
+    await user.type(within(manualDialog).getByLabelText(/^Name/i), 'Manual User');
+    await user.type(within(manualDialog).getByLabelText(/^Email/i), 'manual@acme.in');
+    await user.type(within(manualDialog).getByLabelText(/Temporary Password/i), 'ManualPass1');
+    await user.click(within(manualDialog).getByRole('button', { name: /Create member/i }));
+
+    await waitFor(() => {
+      expect(postSpy).toHaveBeenNthCalledWith(2, '/users', {
+        name: 'Manual User',
+        email: 'manual@acme.in',
+        password: 'ManualPass1',
+      });
+    });
+    expect(screen.queryByRole('dialog', { name: /Temporary Password/i })).not.toBeInTheDocument();
+    expect(await screen.findByText(/Manual User added as workspace member/i)).toBeInTheDocument();
+
+    // 3. Verify Escape key closes dialog and clears temporary password
+    postSpy.mockResolvedValueOnce({
+      data: {
+        data: {
+          user: { id: 'usr-4', name: 'Esc Test', email: 'esc@acme.in', role: 'member' },
+          temporaryPassword: 'EscTempPass1',
+        },
+      },
+    });
+    await user.click(screen.getByRole('button', { name: /Invite/i }));
+    const escInvite = screen.getByRole('dialog', { name: /Invite Workspace Member/i });
+    await user.type(within(escInvite).getByLabelText(/^Name/i), 'Esc Test');
+    await user.type(within(escInvite).getByLabelText(/^Email/i), 'esc@acme.in');
+    await user.click(within(escInvite).getByRole('button', { name: /Create member/i }));
+
+    const escTempDialog = await screen.findByRole('dialog', { name: /Temporary Password/i });
+    const doneBtn = within(escTempDialog).getByRole('button', { name: /^Done$/i });
+    doneBtn.focus();
+    await user.keyboard('{Escape}');
+
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: /Temporary Password/i })).not.toBeInTheDocument();
+      expect(screen.queryByDisplayValue('EscTempPass1')).not.toBeInTheDocument();
+    });
+
+    unmount();
+  });
 });

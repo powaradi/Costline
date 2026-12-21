@@ -590,3 +590,224 @@ February equality check meaningful. Evaluating B after checking it is empty
 proves it was eligible. The isolation test runs sequentially. Concurrent
 evaluation remains unverified. Existing rounding is preserved and A3-07,
 A3-08 and other unresolved findings retain their previous status.
+
+## Activity 5 - Security Reviewer | Step 1 - Defensive review
+
+**21 December 2026 | Codex within Code0 | test/qa-fixes at a64f743**
+
+**Request and method.** Review COSTLINE's security controls, existing tests,
+configuration and dependencies, then document evidence and safe local checks.
+Read the working tree against CONTEXT, TESTING, KNOWN_LIMITATIONS, README
+and prior activity records. The tree was clean at entry. This was a static
+control review with attempts to run existing tests and package audits.
+No active vulnerability discovery, bypass attempts, destructive tests,
+live database access, production inspection or private environment reads.
+No application or test changes. All personal Activity 5 checks remain
+**Pending Verification**.
+
+**Prior evidence.** The user's Activity 4 baseline remains 61 backend tests
+in 12 suites and 24 frontend tests in four files, 85 unique passes. Server
+lint passed. A4-01 detected the intentional threshold change. The restored
+inclusive comparison remains at server/src/services/alerts-service.js:107.
+These results and the controls below predate Activity 5.
+
+### Existing controls verified in source
+
+Server paths below are relative to server/src unless otherwise indicated.
+Static verification establishes implementation, not runtime effectiveness.
+
+- **Authentication.** validators/auth-validators.js:3-20 checks email and
+  password shapes and normalizes email. services/auth-service.js:31-101
+  creates a workspace admin, hashes with bcrypt cost 10, compares on login
+  and increments tokenVersion for revocation. controllers/auth-controller.js:9-38
+  sets a cookie and returns the user. Logout attempts revocation and clears
+  the cookie even for invalid or expired tokens. utils/jwt.js:5-35 specifies
+  HS256 signing and verification, HttpOnly, SameSite Lax, path / and Secure
+  in production. middleware/auth.js:6-39 reloads identity, role and workspace
+  from the database, excludes the hash and checks tokenVersion. Missing
+  identity or version mismatch gives 401. middleware/error-handler.js:92-103
+  handles JWT verification and expiry errors as 401.
+- **Authorization.** routes/*-routes.js requires authentication for projects,
+  costs, budgets, alerts, savings, analytics, reports, users, demo and workspace
+  settings. Admin guards cover project and budget writes, users, demo and
+  settings changes. Members can manage costs and savings and acknowledge
+  alerts. controllers/cost-controller.js:30-46 checks admin rights for
+  automatic project creation. client/src/App.jsx:47-58 and RoleRoute govern
+  navigation. Backend role checks remain the enforcement point.
+- **Object access.** Checked project, cost, saving and user lookups and
+  mutations against workspace filters, budget project membership and deletion
+  (services/budget-service.js:82-101), alert listing and acknowledgement
+  (services/alerts-service.js:233-269), and report and analytics filters
+  (services/report-service.js:69-89 and analytics.js:42-103,139-246).
+  Summary aggregation also checks the joined project's workspace. User
+  creation assigns member role and the authenticated workspace server-side.
+  Cross-workspace behaviour is not certified for every endpoint combination.
+- **Input and output.** middleware/validate.js:1-6 replaces input with Zod
+  parse results. validators/common-validators.js:3-5 constrains IDs to 24 hex
+  characters. Typed schemas and explicit field selection limit unexpected
+  objects, arrays and assignment of role or workspace. Cost search escapes
+  regex text (services/cost-service.js:22,77-85). Reviewed React rendering
+  and scanned client/src for raw HTML and eval calls. No unsafe rendering
+  was established in this review. This is not a blanket injection guarantee.
+- **CSV.** middleware/upload.js:5-31 accepts a single in-memory CSV with a
+  2 MiB cap, extension and MIME checks. services/cost-service.js:193-355
+  checks null bytes, row limits (5000), required headers, quote errors and
+  field validation. The Activity 3 quote guard remains before writes.
+  Project lookup, creation and inserted costs use the active workspace.
+  Dry runs skip writes. Recoverable invalid rows can coexist with valid ones.
+  Project creation, unordered insertion and alert evaluation are separate
+  operations. Error recovery after partial persistence is unverified.
+  services/report-service.js:9-16,50-89 prefixes selected leading spreadsheet
+  formula characters in exported text. File metadata alone cannot prove content.
+- **HTTP.** app.js:15-37 disables X-Powered-By, uses Helmet, credentialed CORS
+  with the configured client origin, a 1 MiB JSON limit and development-only
+  Morgan. middleware/csrf.js:15-40 skips safe methods, blocks cross-site
+  fetch metadata and checks supplied Origin or fallback Referer. CORS and
+  request authorization serve different purposes. middleware/error-handler.js:105-126
+  returns 400 for malformed JSON and a generic production fallback. Unexpected
+  errors can write stacks to stderr outside tests. Check log access and
+  redaction before deployment. Oversized JSON handling remains the earlier
+  A3-04 observation, not a new Activity 5 discovery.
+
+### Observations in priority order
+
+No new confirmed vulnerability or authentication bypass is claimed. The
+ratings below prioritize defensive work. No suspected exploit is presented
+as demonstrated. Personal verification and deployment applicability are pending.
+
+#### A5-01 | Medium | Account lifecycle | Configuration or hardening recommendation
+
+- **Evidence and precondition.** An admin creates a member without supplying
+  a password. services/user-service.js:23-25,45-67 (createMember) generates
+  one, hashes it, sets mustChangePassword and returns the temporary value
+  to the creator. client/src/pages/team-page.jsx:131-132 displays it.
+  middleware/auth.js:6-27 checks session identity and version. The existing
+  limitation in KNOWN_LIMITATIONS.md describes the unenforced change flag.
+- **Expected and actual.** A first-use rotation policy would retire the
+  shared credential before normal access. The current flag records intent.
+  A mandatory rotation flow and password-change invalidation were not
+  demonstrated. Anyone entrusted with the initial value may retain knowledge
+  of the member credential. High confidence in the documented limitation.
+- **Proposal.** If mandatory rotation is adopted, enforce it server-side,
+  allow only the necessary account actions, replace the hash and increment
+  tokenVersion on successful change. Keep delivery private. security.test.js:133
+  checks the generated flag and throttling. Add isolated tests for restricted
+  first use, successful rotation and invalidation of old sessions. See task 1.
+
+#### A5-02 | Low | Deployment and rate limiting | Configuration or hardening recommendation
+
+- **Evidence and precondition.** middleware/rate-limiter.js:8-41
+  (createJsonRateLimiter) sets per-minute limits of 10 for authentication,
+  30 for heavy operations and 120 for API traffic. The default store is
+  process-local. config/env.js:11 and app.js:16-18 set numeric proxy trust
+  (default 0). This matters behind proxies or with multiple replicas.
+- **Expected and actual.** A deployment-wide quota needs consistent client
+  attribution and shared counters. The current per-process configuration
+  does not establish either in a multi-instance deployment. Production
+  topology is unknown. High confidence in configuration, conditional impact.
+- **Proposal.** Verify trusted hops against the actual topology and use a
+  shared limiter store if multiple instances need a common quota. Existing
+  auth and security tests check 429 in one process. For safe local verification
+  run the existing test suites below. A future isolated two-instance fixture
+  should assert shared accounting and independent client quotas. No load test.
+
+#### A5-03 | Informational | Session policy | Configuration or hardening recommendation
+
+- **Evidence and precondition.** For a newly issued session, CONTEXT.md:30
+  describes seven days. utils/jwt.js:5-28 (signAuthToken and getAuthCookieOptions)
+  sets both JWT and cookie lifetime to one day. The two implementation values
+  agree. High confidence in the documentation mismatch.
+- **Expected and actual.** Documentation should match the intended expiry.
+  Earlier sign-in prompts may surprise users. No extended access was shown.
+  Compare those constants locally or use task 2 without copying cookie values.
+- **Proposal.** Confirm intended lifetime and align documentation without
+  lengthening sessions by default. auth.test.js covers HttpOnly and logout.
+  Add fixed-clock expiry, invalid signature, production cookie attributes and
+  matching cookie lifetime checks.
+
+### Existing test evidence and gaps
+
+All names below refer to existing tests inspected in source. Prior passes
+come from Activity 4. No new execution pass is attributed to this step.
+
+| Tests | Current coverage | Useful additional assertions |
+|---|---|---|
+| server/tests/security.test.js:18,46,76,105,133 | Logout replay 401, origin rejection 403 and allowed origin 201, CSV export neutralization, binary and octet-stream rejection 400, generated-password flag and heavy limiter 429 | Revocation storage failure handling, production flags, first-use policy and redacted error logging |
+| auth.test.js, users.test.js, projects.test.js | Validation, login, logout, absent session, login throttling, role denials, foreign records and self-deletion protection | Expiry and multi-session invalidation, server-controlled role and workspace despite extra input |
+| costs.test.js, b3-features.test.js, workspace-settings.test.js | Cost isolation, CSV dry run, file limits, malformed quotes in both modes, admin-only creation, budgets, savings, alerts, demo and settings isolation | Two workspaces with matching project names, report exclusion, import recovery after storage failure |
+| route-failures.test.js:37,56,119 | Protected routes, 401 envelope, invalid parameters 422, malformed JSON 400 and unknown project 404 | Oversized JSON status, unexpected object and array types, production error redaction |
+| client/tests/auth.test.jsx, costs-projects.test.jsx, c3-pages.test.jsx | Mocked role navigation, session clearing, member controls and settings restrictions | Browser cookie and server authorization checks remain separate from mocked UI assertions |
+
+### Repository and dependencies
+
+Git ignore checks matched both local .env paths. Tracked paths and accessible
+Git history for environment, PEM and key filenames showed only the two
+example environment files. A filename-only marker search located configuration,
+documentation, JWT and test setup references. config/env.js:9-18 validates
+minimum secret length and production character diversity. Real entropy,
+rotation and deployed values remain unverified. Demo fixtures and test
+identities are separate from production credentials. server/scripts/seed.js:6-7
+refuses production mode. No production credential was confirmed. This limited
+path and marker review cannot certify all historical blobs or screenshots.
+
+Both manifests and version-3 lockfiles were inspected. Direct runtime examples
+include Express 4.22.3, Mongoose 8.24.15, Multer 2.5.0 and Papa Parse 5.7.2
+on the server, Axios 1.22.0 and React Router DOM 6.30.6 on the client.
+Zod 3.25.76 is direct in both. Jest, MongoMemoryServer and Vitest are dev
+dependencies. Lockfiles flag install scripts for fsevents in both trees,
+mongodb-memory-server on the server and esbuild on the client. A script flag
+is not an advisory. Historical audit notes in KNOWN_LIMITATIONS.md do not
+establish current exposure.
+
+| Command from repository root | Actual Activity 5 result |
+|---|---|
+| `npm.cmd --prefix server audit --json --ignore-scripts` | Exit 1. Audit request failed, no advisory report. |
+| `npm.cmd --prefix client audit --json --ignore-scripts` | Exit 1. Audit request failed, no advisory report. |
+| `npm.cmd --prefix server test -- --runTestsByPath tests/security.test.js` | Exit 1 before assertions. Jest temporary haste-map write denied (EPERM). |
+| `npm.cmd --prefix server test` | Exit 1 before assertions. Same EPERM. |
+
+Both audit attempts also reported inability to write npm logs. All four
+elevated retries failed at process setup. Rerun the four commands above
+locally in PowerShell. For each application, severity counts, affected
+packages, direct or transitive path, dev or runtime scope, affected feature
+use, patch availability and breaking changes are **Pending Verification**.
+Check each returned advisory against its locked path and actual usage before
+recommending a version. No packages were installed, upgraded or fixed.
+
+### Safe personal verification tasks
+
+Use only disposable accounts in an isolated local test database with mock
+mode off. Use separate browser profiles for admin and member. Open DevTools
+with F12, select Network and Fetch/XHR. Never capture cookie values, request
+bodies, credentials, temporary messages, personal addresses or raw headers.
+Suggested names below are for future captures only. No screenshots claimed.
+
+1. **Temporary account policy.** As a disposable admin open
+   `http://localhost:5173/app/team`, choose Invite, use a disposable member
+   and leave the optional password blank. Keep delivery private. Sign in as
+   that member at `/login` in the other profile. Observe whether a change
+   screen precedes normal access. A mandatory policy would require rotation.
+   The documented limitation predicts ordinary access. Capture only the page
+   heading after dismissing sensitive messages as `a5-member-first-use.png`.
+   Sign out and discard the test profiles and isolated fixture after task 3.
+2. **Session lifecycle.** At `http://localhost:5173/login` sign in with
+   a disposable account. In Application > Cookies hide the Value column
+   before inspecting HttpOnly, SameSite and expiry. Expect Lax, HttpOnly and
+   about one day. Secure is production-only. Sign out, reopen `/app/overview`
+   and expect the login page. Capture only the redirected page as
+   `a5-signed-out.png`. Clear localhost site data in the test profile.
+3. **Member permissions.** As the disposable member open
+   `http://localhost:5173/app/team`. Expect the forbidden view. Check the
+   Network list without opening payloads. A UI guard can block navigation
+   before an API request. Capture the cropped view as `a5-member-team.png`.
+   Verify the backend separately with `npm.cmd --prefix server test -- --runTestsByPath tests/users.test.js`.
+   Sign out and discard only the temporary profiles and test fixture.
+
+### Interview points and outcome
+
+Explain why authentication, role checks and workspace filters are distinct,
+how cookie clearing differs from server-side revocation, why CSV row validation
+and spreadsheet output escaping address different concerns, and why a locked
+package or failed audit does not establish exploitability or safety.
+Overall risk remains provisional pending dependency reports, fresh test
+execution and personal checks. No fixes or later activities were started.

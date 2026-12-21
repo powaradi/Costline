@@ -53,6 +53,12 @@ export function Modal({ open, onClose, title, size = 'md', children, footer }) {
         e.preventDefault();
         onClose?.();
       }}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          onClose?.();
+        }
+      }}
       onPointerDown={(e) => {
         pressedOutsideRef.current = isOutsideDialog(e);
       }}

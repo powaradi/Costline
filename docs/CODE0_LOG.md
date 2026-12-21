@@ -916,3 +916,27 @@ Enforcing the persisted flag on every workspace request protects direct
 API access. Gating the UI keeps restricted pages from mounting. Session
 versioning prevents pre-change sessions from gaining access after rotation.
 Only A5-01 was implemented. A5-02 and A5-03 remain unchanged.
+
+### Activity 5 closeout — 21 December 2026
+
+**A5-01 implemented, verification partial.** The user reproduced access to
+Overview and Workspace Settings while the temporary-password flag was true.
+Antigravity provided the one-time password display, copy/show/hide controls,
+voluntary change dialog and password-change endpoint with session revocation.
+Code0 added enforcement and regression coverage (one backend and two frontend
+tests). Restricted sessions receive HTTP 403 `PASSWORD_CHANGE_REQUIRED` on
+workspace APIs. Session inspection, password change and logout remain available.
+The route guard shows the mandatory dialog before mounting workspace pages.
+
+Code0's stubbed checks and frontend suite passed after enforcement. The saved
+61-test backend and five-test security runs predate this change. Full post-fix
+Jest and end-to-end browser verification remain pending. See the
+[test and audit evidence](./TESTING.md#activity-5-security-evidence).
+
+**Open limitations.** A5-02 requires deployment-specific checks of process-local
+rate limits and proxy trust. A5-03 remains a seven-day documentation claim
+against a one-day JWT and cookie lifetime. Saved local npm reports supplement
+the blocked Code0 audits above. Production dependency trees show two critical
+and one high server finding, plus two high and one moderate client finding.
+Application exposure remains unverified. No dependency changes or forced
+upgrades were made during closeout.

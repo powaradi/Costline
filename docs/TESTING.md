@@ -335,6 +335,34 @@ See the [Activity 4 log](./CODE0_LOG.md#activity-4---test-writer--step-3---final
 for the coverage review and implementation. Existing rounding remains unchanged.
 Concurrent evaluation, A3-07 and A3-08 remain outside these results.
 
+## Activity 5 security evidence
+
+| Stage | Recorded result |
+|---|---|
+| User baseline before A5-01 | [Backend](./screenshots/activity5/a5-backend-baseline.png) 61/61 across 12 suites in 21.543 s. [Security subset](./screenshots/activity5/a5-security-tests-pass.png) 5/5 in 2.488 s, already included. |
+| Code0 isolated API checks | Stubbed models, 2/3 before enforcement (Settings returned 200 instead of 403), 3/3 after. Two separate lifecycle checks passed after harness correction. No MongoDB integration claim. |
+| Code0 frontend and lint | Cache-free Vitest 28/28 across four files in 11.02 s. In-memory Vite build and both lint checks passed. |
+| Pending verification | EPERM blocked post-change Jest before assertions. Confirm the security regression and full backend suite, then verify direct navigation, refresh, failed rotation, successful re-login and previous-session rejection in two browser profiles. |
+
+### Saved npm audit results
+
+The local screenshots supply results unavailable from Code0's failed registry
+requests. Production rows use `--omit=dev` and overlap the full reports.
+
+| Report | Moderate | High | Critical | Total |
+|---|---:|---:|---:|---:|
+| [Server full](./screenshots/activity5/a5-backend-audit.png) | 20 | 1 | 4 | 25 |
+| [Server production](./screenshots/activity5/a5-backend-production-audit.png) | 0 | 1 | 2 | 3 |
+| [Client full](./screenshots/activity5/a5-frontend-audit.png) | 2 | 2 | 2 | 6 |
+| [Client production](./screenshots/activity5/a5-frontend-production-audit.png) | 1 | 2 | 0 | 3 |
+
+Production reports identify Mongoose and its MongoDB driver on the server,
+React Router DOM and React Router on the client, and Zod on both. Full
+reports also include development tooling such as Nodemon, MongoDB Memory
+Server and Vitest. Counts reflect npm dependency findings. Reachability in
+COSTLINE remains unverified. npm flagged proposed Mongoose 9, Zod 4,
+React Router DOM 7 and Vitest 5 upgrades as breaking. No upgrades applied.
+
 ## 2. Manual End-to-End Test Script
 
 **Prerequisites:**

@@ -78,20 +78,22 @@ export function Modal({ open, onClose, title, size = 'md', children, footer }) {
           >
             {title}
           </h1>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close modal"
-            className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center bg-surface text-text border-[2px] border-border hover:bg-surface-2 cursor-pointer"
-          >
-            <X
-              className="h-4 w-4"
-              strokeWidth={2}
-              strokeLinecap="square"
-              strokeLinejoin="miter"
-              aria-hidden="true"
-            />
-          </button>
+          {onClose && (
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close modal"
+              className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center bg-surface text-text border-[2px] border-border hover:bg-surface-2 cursor-pointer"
+            >
+              <X
+                className="h-4 w-4"
+                strokeWidth={2}
+                strokeLinecap="square"
+                strokeLinejoin="miter"
+                aria-hidden="true"
+              />
+            </button>
+          )}
         </div>
         <div className="overflow-y-auto p-5">{children}</div>
         {footer && (

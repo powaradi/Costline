@@ -811,3 +811,108 @@ and spreadsheet output escaping address different concerns, and why a locked
 package or failed audit does not establish exploitability or safety.
 Overall risk remains provisional pending dependency reports, fresh test
 execution and personal checks. No fixes or later activities were started.
+
+## Activity 5 - A5-01 mandatory first-use password rotation
+
+**21 December 2026 | test/qa-fixes | Codex within Code0**
+
+**Request.** Enforce the existing first-use flag on protected APIs and in the
+workspace UI. This update supersedes only the earlier A5-01 enforcement status.
+
+### Evidence and attribution
+
+- The user observed a generated-password member receiving
+  `mustChangePassword: true` at login and still reaching Overview and
+  Workspace Settings. The user reported 61 passing backend tests across 12
+  suites, including a five-test security suite.
+- Antigravity added the one-time generated-password display and copy, show
+  and hide controls in d65be63. Commit 17664dc added the voluntary change
+  dialog and endpoint, current-password validation, replacement hash, flag
+  clearing, tokenVersion increment, cookie clearing and fresh login. The
+  [Antigravity record](./ANTIGRAVITY_LOG.md) reports 63 server and 26 client
+  passes after those additions. These are separate historical results.
+- Root cause at 17664dc: session authentication checked identity and token
+  version without enforcing the database flag. ProtectedRoute mounted the
+  workspace for any authenticated user. The flag in the response alone could
+  not restrict access.
+
+### Code0 changes
+
+- `server/src/middleware/auth.js` and `server/src/routes/auth-routes.js`:
+  requireAuth blocks pending rotation with 403 and standard
+  `error.code = PASSWORD_CHANGE_REQUIRED`. Only authenticated session
+  inspection and password change use requireSession. Logout still works.
+  Public endpoints are unchanged. Both guards verify the token and reload
+  the user. Existing workspace and role restrictions remain in force.
+- `client/src/components/auth/protected-route.jsx` renders the existing
+  ChangePasswordModal instead of mounting the workspace shell or child routes
+  while rotation is pending, including on session hydration.
+  `client/src/components/auth/change-password-modal.jsx` adds the mandatory
+  explanation and Sign out action. `client/src/components/ui/modal.jsx`
+  omits the close button when no close handler is supplied. Escape and
+  backdrop interactions cannot dismiss the mandatory dialog. Voluntary
+  use retains its existing close controls. Success reuses Antigravity's
+  sign-in-again flow. No invitation UI or credential storage changes.
+- `server/tests/security.test.js` adds one generated-member lifecycle case
+  covering all protected route groups, logout, failed changes, rotation,
+  login and restored member permissions. Existing auth tests cover reuse
+  and multiple sessions. `client/tests/auth.test.jsx` adds two mocked
+  direct-route tests for the gate, Escape, sign-out, errors and successful
+  return to login.
+
+### Actual verification
+
+Before implementation, Codex ran three temporary Node regression checks
+through the real Express app with signed test sessions, in-memory HTTP
+objects and stubbed model reads. The flagged settings request returned
+200 instead of the asserted 403. Session inspection and normal settings
+access passed. After implementation the same checks passed 3/3, including
+the error code. These checks used no live database.
+
+Two further in-memory checks passed 2/2 after correcting cookie extraction
+in the temporary harness (its first attempt returned 401). They exercised
+all ten protected router groups, wrong, weak and reused passwords, retained
+flag on failure, successful rotation, rejection of both previous sessions
+and the old password, new login, settings access, member role denial and
+logout while restricted. These checks used the actual auth code with
+simulated persistence. They are separate from the committed-suite inventory.
+
+| Execution by Codex | Result |
+|---|---|
+| Before change, server Jest filter A5-01 | EPERM writing temporary haste map before assertions |
+| After change, security + auth Jest suites and full backend | Same EPERM. Elevated attempts failed at launcher setup. 64 backend cases in source including six security cases. Results pending |
+| Standard client test and build commands | EPERM creating Vite temporary config. Elevated attempts failed at launch |
+| `npm.cmd --prefix client test -- --configLoader runner --pool=threads --no-cache` | 4 files, 28/28 passed, final run 11.02 s. Includes the existing invitation and voluntary change cases. Router, chart and jsdom diagnostics were non-fatal |
+| Vite production build via JS API with configLoader runner and build.write false | Passed in memory, 2175 modules transformed and 81 outputs. No dist files written |
+| Server and client ESLint, Git whitespace check | Passed |
+
+### Local verification still required
+
+From the repository root in PowerShell, use the isolated test infrastructure.
+
+```powershell
+npm.cmd --prefix server test -- --runTestsByPath tests/security.test.js tests/auth.test.js
+npm.cmd --prefix server test
+npm.cmd --prefix client test
+npm.cmd --prefix client run build
+```
+
+**Personal post-fix verification: Pending Verification.** On a disposable
+local workspace with mock mode off, invite a member without entering a
+password. Privately transfer the generated value. Sign in in two separate
+browser profiles. Open /app/overview and /app/settings directly, refresh,
+press Escape and click outside. Expect only the required dialog. Check
+that /api/v1/auth/me returns the flag and a credentialed GET to
+/api/v1/workspace/settings returns 403 PASSWORD_CHANGE_REQUIRED. Try a
+wrong current password, then a weak replacement. Neither should unlock
+the workspace. Set a valid different password. Expect login, 401 on a
+fresh session check in the second profile, and rejection of the temporary
+password. Sign in with the new password. Expect the flag false, Overview
+and Settings available and Team still restricted. Check Sign out from the
+required dialog separately. Never capture passwords, cookies or tokens.
+
+**Interview point.** A valid session can have restricted permissions.
+Enforcing the persisted flag on every workspace request protects direct
+API access. Gating the UI keeps restricted pages from mounting. Session
+versioning prevents pre-change sessions from gaining access after rotation.
+Only A5-01 was implemented. A5-02 and A5-03 remain unchanged.

@@ -55,11 +55,13 @@ function PasswordToggleButton({ visible, label, onToggle }) {
   );
 }
 
-export function ChangePasswordModal({ open, onClose }) {
+export function ChangePasswordModal({ open, onClose, mandatory = false }) {
   const navigate = useNavigate();
   const { addToast } = useToast();
-  const { changePassword, clearAuthSession, resetChangePasswordState, isChangingPassword } =
-    useAuth();
+  const {
+    changePassword, clearAuthSession, resetChangePasswordState, isChangingPassword,
+    logout, isLoggingOut,
+  } = useAuth();
 
   const [showCurrent, setShowCurrent] = useState(false);
   const [showNew, setShowNew] = useState(false);
@@ -144,17 +146,23 @@ export function ChangePasswordModal({ open, onClose }) {
   return (
     <Modal
       open={open}
-      onClose={handleClose}
+      onClose={mandatory ? undefined : handleClose}
       title="Change Password"
       footer={
         <>
-          <Button type="button" variant="ghost" onClick={handleClose}>
-            Cancel
+          <Button
+            type="button"
+            variant="ghost"
+            onClick={mandatory ? logout : handleClose}
+            disabled={mandatory && (isSubmitting || isChangingPassword || isLoggingOut)}
+          >
+            {mandatory ? 'Sign out' : 'Cancel'}
           </Button>
           <Button
             type="submit"
             form="change-password-form"
             variant="primary"
+            disabled={mandatory && isLoggingOut}
             loading={isSubmitting || isChangingPassword}
           >
             Change password
@@ -168,6 +176,11 @@ export function ChangePasswordModal({ open, onClose }) {
         noValidate
         className="flex flex-col gap-4"
       >
+        {mandatory && (
+          <p className="font-body text-sm">
+            Change your temporary password before accessing the workspace. Then sign in again.
+          </p>
+        )}
         <p className="font-body text-sm text-text/85 bg-surface-2 border-[2px] border-border p-3">
           {PASSWORD_RULES_HINT} Must differ from your current password.
         </p>

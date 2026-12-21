@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import * as authController from '../controllers/auth-controller.js';
 import { asyncHandler } from '../middleware/async-handler.js';
-import { requireAuth } from '../middleware/auth.js';
+import { requireSession } from '../middleware/auth.js';
 import { authRateLimiter, changePasswordRateLimiter } from '../middleware/rate-limiter.js';
 import { validate } from '../middleware/validate.js';
 import {
@@ -20,11 +20,11 @@ router.post(
 );
 router.post('/login', authRateLimiter, validate(loginSchema), asyncHandler(authController.login));
 router.post('/logout', asyncHandler(authController.logout));
-router.get('/me', requireAuth, asyncHandler(authController.me));
+router.get('/me', requireSession, asyncHandler(authController.me));
 router.post(
   '/change-password',
   changePasswordRateLimiter,
-  requireAuth,
+  requireSession,
   validate(changePasswordSchema),
   asyncHandler(authController.changePassword)
 );

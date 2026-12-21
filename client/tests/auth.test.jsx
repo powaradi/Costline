@@ -55,6 +55,48 @@ describe('TASK C1: Real Auth Integration & Route Guards', () => {
     vi.restoreAllMocks();
   });
 
+  it('A5-01 gates direct workspace navigation until rotation and allows sign-out', async () => {
+    const user = userEvent.setup();
+    const member = { role: 'member', mustChangePassword: true };
+    const get = vi.spyOn(apiClient, 'get').mockResolvedValue({ data: { data: { user: member } } });
+    const post = vi.spyOn(apiClient, 'post').mockResolvedValue({ data: { data: {} } });
+    renderWithAuth({ initialEntries: ['/app/overview'] });
+    const dialog = await screen.findByRole('dialog', { name: /change password/i });
+    expect(screen.queryByText('Overview Screen')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /cancel|close modal/i })).not.toBeInTheDocument();
+    await user.keyboard('{Escape}');
+    expect(dialog).toBeVisible();
+    expect(get.mock.calls.every(([url]) => url === '/auth/me')).toBe(true);
+    await user.click(within(dialog).getByRole('button', { name: /sign out/i }));
+    expect(await screen.findByRole('heading', { name: /log in/i })).toBeInTheDocument();
+    expect(post).toHaveBeenCalledWith('/auth/logout', expect.anything(), expect.anything());
+  });
+
+  it('A5-01 keeps the mandatory dialog on error and returns to login after rotation', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(apiClient, 'get').mockResolvedValue({
+      data: { data: { user: { role: 'member', mustChangePassword: true } } },
+    });
+    vi.spyOn(apiClient, 'post')
+      .mockRejectedValueOnce(new ApiError({
+        status: 400, code: 'INVALID_CURRENT_PASSWORD', message: 'Current password is incorrect',
+      }))
+      .mockResolvedValueOnce({ data: { data: {} } });
+    renderWithAuth({ initialEntries: ['/app/team'] });
+    const dialog = within(await screen.findByRole('dialog', { name: /change password/i }));
+    const current = dialog.getByLabelText(/^Current Password/i);
+    await user.type(current, 'WrongTest123');
+    await user.type(dialog.getByLabelText(/^New Password/i), 'ChangedTest456');
+    await user.type(dialog.getByLabelText(/^Confirm New Password/i), 'ChangedTest456');
+    const submit = dialog.getByRole('button', { name: /^change password$/i });
+    await user.click(submit);
+    expect(await dialog.findByText(/current password is incorrect/i)).toBeInTheDocument();
+    await user.clear(current);
+    await user.type(current, 'CurrentTest123');
+    await user.click(submit);
+    expect(await screen.findByRole('heading', { name: /log in/i })).toBeInTheDocument();
+  });
+
   it('validates login fields client-side before calling POST /auth/login', async () => {
     const user = userEvent.setup();
     vi.spyOn(apiClient, 'get').mockRejectedValue(

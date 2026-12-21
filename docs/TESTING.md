@@ -21,6 +21,218 @@ npm run build
 
 ---
 
+### Activity 3 baseline
+
+Before fixes, the user ran `cd server` followed by `npm test` in VS Code
+PowerShell. Jest passed **12/12 suites and 55/55 tests** in **22.315 seconds**
+with 0 failures and 0 snapshots. This local run establishes the backend
+baseline after Code0's earlier environment restrictions. Client Vitest
+execution remains **Pending Verification**.
+
+Passing suites relative to `server/`:
+
+- `tests/b3-features.test.js`
+- `tests/seed.test.js`
+- `tests/costs.test.js`
+- `tests/workspace-settings.test.js`
+- `tests/security.test.js`
+- `tests/route-failures.test.js`
+- `tests/auth.test.js`
+- `tests/users.test.js`
+- `tests/projects.test.js`
+- `tests/health.test.js`
+- `tests/finance.test.js`
+- `tests/money.test.js`
+
+### Activity 3 manual checks before fixes
+
+The user personally reproduced all three failures on the website. Use separate
+disposable workspaces for deletion checks. The [investigation log](./CODE0_LOG.md)
+records Code0's earlier code inspection and simulations separately.
+
+#### A3-01 — Open alerts after project deletion
+
+1. Create a temporary project, set a monthly budget and add a cost above it.
+   Confirm budget alerts appear before deleting anything.
+2. Delete the cost, then delete its project. Reopen Alerts with Network open.
+3. Refresh and compare open alerts, count and acknowledged requests.
+
+**Expected:** Alert listing remains usable with historical alerts.
+**Observed:** Open listing repeatedly returned HTTP 500. Count and acknowledged
+requests returned HTTP 304. Exact backend exception pending confirmation.
+
+[alerts before deletion](./screenshots/activity3/a3-01-alerts-before-deletion.png) · [before fix](./screenshots/activity3/a3-01-before-fix.png) · [network error](./screenshots/activity3/a3-01-network-error.png) · [error response](./screenshots/activity3/a3-01-error-response.png)
+
+#### A3-02 — December 2026 overview total
+
+1. In `QA-A3-02` verify Overview starts at ₹0. Create `TEMP-BUDGET-TEST`.
+2. Set its December 2026 budget to ₹1,000 and confirm the total on Overview.
+3. Delete the project without deleting the budget. Refresh Overview and inspect
+   `GET /api/v1/analytics/summary?month=2026-12` in Network.
+
+**Expected:** The total returns to ₹0.
+**Observed:** ₹1,000 remained. The response included `totalBudget: 1000`
+and `topProject: null`. Database-level cause pending confirmation.
+
+[initial overview](./screenshots/activity3/a3-02-initial-overview.png) · [budget before deletion](./screenshots/activity3/a3-02-budget-before-deletion.png) · [budget after deletion](./screenshots/activity3/a3-02-budget-after-deletion.png) · [api response](./screenshots/activity3/a3-02-api-response.png)
+
+#### A3-03 — CSV Dry Check
+
+1. Open Costs → Import CSV. Use an existing Core project or enable automatic
+   project creation as admin. Run Dry Check on the control file.
+2. Repeat with the malformed file using the same settings. Do not confirm
+   either import. The user performed dry checks only.
+
+| Input | Expected | Observed total | Valid | Invalid | Error |
+|---|---|---:|---:|---:|---|
+| [Control](./test-data/a3-03-control.csv) | Accept | 1 | 1 | 0 | None |
+| [Missing closing quote](./test-data/a3-03-malformed.csv) | Reject file or flag row | 1 | 1 | 0 | None |
+
+[control](./screenshots/activity3/a3-03-control.png) · [before fix](./screenshots/activity3/a3-03-before-fix.png)
+
+### Regression coverage gaps and post-fix verification
+
+The passing backend suite did not catch these failures. All fixes and the
+following checks remain **Pending Verification**.
+
+- A3-01 — Exercise a deleted project with historical alerts and assert that
+  open alerts remain readable. Check the backend error before fixing.
+- A3-02 — Check stored budget references after deletion and compare the
+  project budget list with the same month's analytics total.
+- A3-03 — Compare the paired files and assert that the malformed record
+  cannot pass validation and that dry checks write nothing.
+- Confirm each regression test exposes the original failure, then rerun it
+  after the fix. Repeat the manual checks and record fresh backend and
+  frontend suite results separately.
+
+### Activity 3 Step 2
+
+On 2026-12-21 the user ran these CSV dry checks in `QA-A3-S2`.
+
+| Evidence | Total | Valid | Invalid | Observed validation |
+|---|---:|---:|---:|---|
+| [Test 1](./screenshots/activity3/csv-invalid-11-rows.png) | 11 | 0 | 11 | Dates, amounts, provider, environment, required service and project |
+| [Test 2](./screenshots/activity3/csv-invalid-12-rows.png) | 12 | 0 | 12 | Also reported that project `web-app` does not exist in the workspace |
+
+These results do not verify a fix for A3-03. Codex added three missing
+regression tests to the existing backend suites. The following are assertions,
+not observed Jest results.
+
+| Case | Suite | Expected behaviour |
+|---|---|---|
+| A3-01 | `b3-features.test.js` | Seed an open budget alert, delete its project, then expect HTTP 200 and the original alert ID in the open list. |
+| A3-02 | `b3-features.test.js` | Confirm ₹1,000 in the December 2026 summary, delete the project and expect ₹0 for the same month. |
+| A3-03 | `costs.test.js` | With Core API already present, accept the quoted control. Removing just the closing quote should invalidate the row or reject the file with HTTP 400 or 422. |
+
+The user's original 12 suites and 55 tests passed. The updated source contains
+12 suites and 58 tests. Both edited files passed Node syntax checks. Codex ran
+`npm.cmd --prefix server test` but Jest could not write its temporary cache
+(EPERM). The elevated retry could not start. Current pass/fail totals and
+pre-fix failures remain **Pending Verification**.
+
+From the repository root, run the three cases first, then the full baseline comparison.
+
+```powershell
+cd server
+npm test -- --testNamePattern="A3-0[123]"
+npm test
+```
+
+### Activity 3 Step 3
+
+Codex implemented the three fixes on 2026-12-21. Run the two commands above
+from `server` for the targeted cases and then all 12 suites. The original
+user baseline passed 55 tests. The current 58 tests include the same three
+Step 2 cases with stronger assertions. Server lint passed. Targeted Jest
+before and after edits and full Jest after edits stopped before assertions
+(EPERM writing the cache, elevated launcher unavailable). No Jest outcome
+is available for the new cases. See the [service checks](./CODE0_LOG.md#root-causes-changes-and-direct-checks).
+
+**Personal post-fix results — Pending Verification for all three.** Use the
+updated backend with mock mode off and disposable workspaces. Save fresh
+Network responses and screenshots separately from the pre-fix evidence.
+
+1. **A3-01.** In the original test workspace, reopen Alerts and hard-refresh
+   with Network open and browser caching disabled. Alternatively, create a
+   temporary project, set a ₹100 budget and add a ₹110 cost in the same month.
+   Confirm alerts, delete the cost and then the project. Expect the open list
+   to return 200 with the historical alert and a null project. Acknowledge it
+   and check the acknowledged list. A different workspace must not see it.
+2. **A3-02.** Recheck December 2026 in QA-A3-02. If unchanged since Step 1,
+   the old orphan should contribute ₹0. In a fresh workspace give two projects
+   ₹1,000 and ₹250 budgets in the same month. Delete only the first project
+   with no costs. Refresh Budgets and Overview and check the matching
+   analytics summary. Expect ₹1,250 before and ₹250 after. The regression
+   also checks cleanup and inserts a legacy orphan alongside a valid budget.
+3. **A3-03.** In Costs → Import CSV use an existing Core project or enable
+   automatic project creation. Dry-check the [control](./test-data/a3-03-control.csv)
+   and [malformed file](./test-data/a3-03-malformed.csv) separately. Expect
+   one valid row for the control and HTTP 400 with `INVALID_CSV_QUOTES`
+   for the malformed file. Confirm neither dry run changes the ledger.
+   The regression also sends the malformed file in import mode and checks
+   that zero costs were inserted.
+
+### Activity 3 local results
+
+On 21 December 2026 the user ran these commands in VS Code PowerShell outside
+Code0. These results supersede the earlier pending automated checks. Code0's
+pre-fix EPERM prevented a failing regression run. The user reproduced the bugs
+manually before fixes, so a full automated red-green cycle was not established.
+
+| Local command | Suites or files | Tests | Time |
+|---|---|---|---|
+| server · `npm test -- --testNamePattern="A3-0[123]"` | 2 passed, 10 skipped of 12 | 3 passed, 55 skipped of 58 | 10.787 s |
+| server · `npm test` | 12/12 passed | 58/58 passed, 0 skipped | 26.952 s |
+| client · `npm test` (Vitest 3.2.7) | 4/4 passed | 24/24 passed | 7.54 s |
+
+Zero failures in all runs and zero snapshots in both Jest runs. The filter
+explains all targeted skips. Backend `npm run lint` passed cleanly.
+The baseline had 12 suites, 55 backend passes and zero failures. Frontend
+and lint baselines were not established. All 55 original tests and the three
+new cases passed. Counting the filtered cases once gives **82 unique passes**.
+Frontend tests used mocked APIs in jsdom. Live website evidence is separate.
+
+| Backend suite | Passed | Frontend file | Passed |
+|---|---:|---|---:|
+| b3-features.test.js | 7 | ui.test.jsx | 5 |
+| workspace-settings.test.js | 3 | auth.test.jsx | 6 |
+| seed.test.js | 4 | costs-projects.test.jsx | 7 |
+| users.test.js | 5 | c3-pages.test.jsx | 6 |
+| security.test.js | 5 | | |
+| costs.test.js | 7 | | |
+| auth.test.js | 8 | | |
+| projects.test.js | 3 | | |
+| route-failures.test.js | 3 | | |
+| health.test.js | 2 | | |
+| money.test.js | 3 | | |
+| finance.test.js | 8 | | |
+| **Total** | **58** | **Total** | **24** |
+
+**Non-fatal diagnostics.** Node warned about experimental VM Modules.
+React Router reported future flags `v7_startTransition` and
+`v7_relativeSplatPath`. Recharts reported zero width and height in Overview.
+CSV and report tests emitted jsdom's “Not implemented: navigation (except
+hash changes)” message. Limited jsdom layout and navigation support may
+explain the latter two observations. These explanations were not independently
+verified against source. No diagnostics were suppressed.
+
+#### Regression results and personal website evidence
+
+| Targeted test | Result | Expected and observed browser behaviour |
+|---|---|---|
+| A3-01 · List historical open alerts after project deletion | Passed, 281 ms | Expected readable alerts. [Previous 500](./screenshots/activity3/a3-01-network-error.png) cleared for the captured request. Two open became one open and one acknowledged. [Open alerts](./screenshots/activity3/after-fix/a3-01-after-fix.png) / [HTTP 200](./screenshots/activity3/after-fix/a3-01-network-success.png) / [Acknowledged](./screenshots/activity3/after-fix/a3-01-acknowledged.png) |
+| A3-02 · Exclude deleted project budget from monthly summary | Passed, 239 ms | Expected only live budgets. [Previous INR 1,000](./screenshots/activity3/a3-02-api-response.png) became INR 0 with `totalBudget: 0`. The two-project total fell from INR 1,250 to INR 250. [Overview](./screenshots/activity3/after-fix/a3-02-after-fix.png) / [Summary JSON](./screenshots/activity3/after-fix/a3-02-api-after-fix.png) / [INR 1,250](./screenshots/activity3/after-fix/a3-02-before-cleanup.png) / [INR 250](./screenshots/activity3/after-fix/a3-02-after-cleanup.png) |
+| A3-03 · Reject unterminated quoted notes during dry run | Passed, 123 ms | Expected only the control to pass. Control showed 1 total, 1 valid, 0 invalid. [Previously accepted malformed CSV](./screenshots/activity3/a3-03-before-fix.png) now showed “Quoted field unterminated” and HTTP 400 with `dryRun=true`. [Control](./screenshots/activity3/after-fix/a3-03-control-after-fix.png) / [Malformed file](./screenshots/activity3/after-fix/a3-03-malformed-after-fix.png) / [HTTP 400](./screenshots/activity3/after-fix/a3-03-api-after-fix.png) |
+
+**Pending Verification** for personal sign-off on each case, the browser
+response fields for A3-01 and A3-03 (headers only), the remaining project's
+identity, physical cleanup in QA-A3-02 and whether a manual import occurred.
+The displayed budget verifies analytics only. Project deletion and cleanup
+are separate operations. The passing Jest cases cover test-database cleanup
+and malformed import mode. See the [investigation and fixes](./CODE0_LOG.md#activity-3-post-fix-verification).
+
+---
+
 ## 2. Manual End-to-End Test Script
 
 **Prerequisites:**

@@ -1,6 +1,7 @@
 import request from 'supertest';
 import { app } from '../src/app.js';
 import { Alert } from '../src/models/alert.js';
+import { Budget } from '../src/models/budget.js';
 import * as alertsService from '../src/services/alerts-service.js';
 import { clearTestDb, closeTestDb, connectTestDb } from './db-helper.js';
 
@@ -50,6 +51,48 @@ async function setupWorkspace(email = 'admin@acme.in', workspaceName = 'Acme Clo
 }
 
 describe('B3: Budgets, Analytics, Alerts, Savings, Reports, Demo Data', () => {
+  it('A3-01 lists historical open alerts after their project is deleted', async () => {
+    const { agent, workspaceId, webAppId } = await setupWorkspace();
+    const alert = await Alert.create({
+      workspace: workspaceId,
+      project: webAppId,
+      month: '2026-12',
+      type: 'budget_80',
+      severity: 'warning',
+      message: 'web-app reached 80% of its budget',
+    });
+
+    await agent.delete(`/api/v1/projects/${webAppId}`).expect(200);
+    const res = await agent.get('/api/v1/alerts?status=open').expect(200);
+    expect(res.body.data).toContainEqual(expect.objectContaining({ id: alert.id, project: null }));
+    const ack = await agent.patch(`/api/v1/alerts/${alert.id}/acknowledge`).expect(200);
+    expect(ack.body.data.alert).toMatchObject({ status: 'acknowledged', project: null });
+  });
+
+  it('A3-02 excludes a deleted project budget from the monthly summary', async () => {
+    const { agent, workspaceId, webAppId, pipelineId } = await setupWorkspace();
+    const summary = '/api/v1/analytics/summary?month=2026-12';
+    await agent
+      .put('/api/v1/budgets')
+      .send({ project: webAppId, month: '2026-12', amount: 1000 })
+      .expect(200);
+    const before = await agent.get(summary).expect(200);
+    expect(before.body.data.totalBudget).toBe(1000);
+
+    await agent.delete(`/api/v1/projects/${webAppId}`).expect(200);
+    const after = await agent.get(summary).expect(200);
+    expect(after.body.data.totalBudget).toBe(0);
+    expect(await Budget.exists({ workspace: workspaceId, project: webAppId })).toBeNull();
+
+    // Simulate a budget left behind before cleanup was introduced.
+    await Budget.create([
+      { workspace: workspaceId, project: webAppId, month: '2026-12', amountPaise: 100000 },
+      { workspace: workspaceId, project: pipelineId, month: '2026-12', amountPaise: 25000 },
+    ]);
+    const mixed = await agent.get(summary).expect(200);
+    expect(mixed.body.data.totalBudget).toBe(250);
+  });
+
   it('manages budgets with admin-only writes, burn statuses, and workspace isolation', async () => {
     const { agent, memberAgent, webAppId, pipelineId } = await setupWorkspace();
     const { agent: agentB, webAppId: projectBId } = await setupWorkspace(

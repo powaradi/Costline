@@ -217,6 +217,12 @@ export async function importCosts(workspaceId, fileBuffer, { dryRun, createMissi
     transformHeader: (header) => header.trim().toLowerCase(),
   });
 
+  // Broken quoting can consume subsequent rows, so reject the whole file.
+  const quoteError = parsed.errors.find((error) => error.type === 'Quotes');
+  if (quoteError) {
+    throw new AppError(400, 'INVALID_CSV_QUOTES', quoteError.message);
+  }
+
   const headers = parsed.meta?.fields || [];
   const missingHeaders = REQUIRED_CSV_HEADERS.filter((header) => !headers.includes(header));
   if (missingHeaders.length > 0) {

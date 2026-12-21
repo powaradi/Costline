@@ -1,3 +1,4 @@
+import { Budget } from '../models/budget.js';
 import { CostEntry } from '../models/cost-entry.js';
 import { Project } from '../models/project.js';
 import { AppError } from '../utils/app-error.js';
@@ -81,4 +82,5 @@ export async function deleteProject(workspaceId, projectId) {
   }
 
   await project.deleteOne();
+  await Budget.deleteMany({ workspace: workspaceId, project: projectId });
 }

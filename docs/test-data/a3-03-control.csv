@@ -1,0 +1,2 @@
+date,provider,service,project,environment,amount,notes
+2024-01-01,AWS,EC2,Core,prod,10,"abc"

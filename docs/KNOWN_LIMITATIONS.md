@@ -8,7 +8,9 @@ This document records the current intentional boundaries, architectural constrai
 - **No email, Slack, or webhook notifications:** Budget (`80%`, `100%`) and daily spike alerts are created in MongoDB during write/budget/seed evaluations and surfaced only inside the web UI (`/app/alerts` and `/app/overview`).
 
 ## Authentication, Security & Deployment
-- **No password-reset flow or forced password-change UI:** There is no "forgot password" email recovery flow. Admins creating a member without specifying a password receive a one-time `temporaryPassword` in the UI toast (`POST /users`) which must be shared out-of-band; `mustChangePassword: true` is persisted on the `User` model (`server/src/models/user.js`), but users are not forced through a password-change screen after login.
+- **Password recovery and delivery.** Email recovery remains unavailable. Admins must share generated passwords securely out of band. A5-01 now requires flagged members to change their password before workspace access. Full post-change integration verification remains pending.
+- **A5-02 — Deployment.** Rate limits are process-local. Multi-instance enforcement and proxy trust need deployment-specific verification.
+- **A5-03 — Session documentation.** CONTEXT.md describes seven days while the JWT and cookie use one day. The intended policy needs confirmation.
 - **Same-site HTTPS required in production:** Auth cookies use `httpOnly`, `sameSite: 'lax'`, `secure: NODE_ENV === 'production'` (`server/src/utils/jwt.js`), and state-changing `/api/v1` requests run through `csrfOriginGuard` (`server/src/middleware/csrf.js`), which rejects `sec-fetch-site: cross-site`. Production deployments must serve client and API on the same site (same domain or sibling subdomains under a shared eTLD+1 with HTTPS). Hosting them on separate third-party domains (cross-site) requires changing cookie/CSRF strategy.
 - **Single-instance in-memory rate limiting:** `express-rate-limit` uses its default in-memory store (`server/src/middleware/rate-limiter.js`), so rate-limit counters are not shared across multiple horizontal server replicas.
 
@@ -22,4 +24,4 @@ This document records the current intentional boundaries, architectural constrai
 ## Build & Tooling
 - **Large client bundle warning:** Vite builds a single production JS bundle (`~924 kB`) without route-level dynamic `import()` code splitting.
 - **Automated client tests use mocked API responses:** Vitest suites (`client/tests/*.test.jsx`) run in JSdom with `apiClient` spies and do not spin up a live browser or Express server; full stack flows rely on `server/tests/*.test.js` (`mongodb-memory-server`) and the manual QA checklist in `docs/TESTING.md`.
-- **npm audit high/critical transitive & major-version packages:** Running `npm audit` reports advisories on pinned major versions (`mongoose@8.9.5` -> `mongodb`, `zod@3.24.2`, `react-router-dom@6`, and dev-only `jest`/`vitest`/`mongodb-memory-server`/`nodemon`), which require breaking major upgrades (`mongoose@9`, `zod@4`, `react-router-dom@7`, `vitest@5`) to remediate cleanly.
+- **Dependency advisories.** The [Activity 5 audit reports](./TESTING.md#saved-npm-audit-results) include critical production server findings through Mongoose and the MongoDB driver. Applicability and major-version compatibility remain open. No forced upgrades were applied.

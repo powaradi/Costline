@@ -233,6 +233,108 @@ and malformed import mode. See the [investigation and fixes](./CODE0_LOG.md#acti
 
 ---
 
+### Activity 4 alert tests
+
+**21 December 2026.** The three new Jest cases in
+[b3-features.test.js](../server/tests/b3-features.test.js) use the existing
+isolated MongoMemoryServer setup. No development database is required.
+
+| Case | Expected result | User's final local execution |
+|---|---|---|
+| A4-01 | At 80% create a warning, at 100% add a critical alert. One-paisa neighbours and February rollover leave the correct January alerts. | Passed |
+| A4-02 | February 1 at twice the preceding seven-day average produces no spike. One more paisa on the same day produces exactly one. | Passed |
+| A4-03 | Evaluating A creates three alerts only in A. Evaluating B creates its own three and preserves A's IDs. | Passed |
+
+From the repository root in PowerShell, run the targeted tests and the full suite.
+
+```powershell
+cd server
+npm test -- --testNamePattern="A4-0[123]"
+npm test
+npm run lint
+```
+
+Codex ran the equivalent commands using `npm.cmd --prefix server`. Both Jest
+runs exited 1 before assertions with EPERM on the temporary haste map.
+Elevated retries failed to launch. Syntax and lint passed. The prior 58/58
+backend result predates these tests. The expected inventory is 61 tests in
+12 suites. Verification was pending at Step 2 and completed locally in Step 3.
+
+#### Original Step 2 mutation proposal for A4-01
+
+1. First confirm A4-01 passes unchanged. Use an isolated test checkout with
+   no running application and save the original line. From the repository
+   root inspect `git diff -- server/src/services/alerts-service.js`.
+2. In `evaluateBudgetAlerts` in [alerts-service.js](../server/src/services/alerts-service.js),
+   temporarily replace only `if (burnPercent >= 80) {` with
+   `if (burnPercent > 80) {`. Do not change the utility or expectations.
+3. From the root run `npm.cmd --prefix server test -- --testNamePattern="A4-01"`.
+   At exactly 80% the expected count is one and the mutation should produce
+   zero. A setup or permission error does not demonstrate detection.
+4. Immediately restore the original `>= 80` line even if execution fails.
+   Compare the file diff with the initial diff, preserving any unrelated edits.
+   Rerun A4-01 unchanged and the complete backend suite. Record actual
+   results separately. No mutation was applied during Step 2.
+
+### Activity 4 final verification
+
+**Complete on 21 December 2026.** The user ran the following automated checks
+in VS Code PowerShell. The targeted server command was
+`npm test -- --testNamePattern="A4-"`. Full runs used `npm test` in
+`server` or `client`. Server lint used `npm run lint`. The initial
+`cd server` error occurred inside the server directory and did not affect
+subsequent runs. Frontend tests used mocked APIs in jsdom.
+
+| User-reported execution | Suites or files | Tests | Duration |
+|---|---|---|---:|
+| Initial targeted | 1 passed, 11 skipped | 3 passed, 58 skipped | 10.632 s |
+| Initial backend | 12/12 passed | 61/61 passed | 26.383 s |
+| Initial frontend | 4/4 passed | 24/24 passed | 8.52 s |
+| Intentional mutation, targeted | 1 failed, 11 skipped | 1 failed, 2 passed, 58 skipped | 10.497 s |
+| Restored targeted | 1 passed, 11 skipped | 3 passed, 58 skipped | 9.963 s |
+| Restored backend | 12/12 passed | 61/61 passed | 23.611 s |
+| Final frontend | 4/4 passed | 24/24 passed | 7.38 s |
+
+All Jest runs had zero snapshots. The name filter explains the skips.
+Both lint runs completed without reported errors. React Router future flags,
+zero-dimension chart warnings and jsdom navigation messages recurred from
+Activity 3 without failing frontend tests.
+
+The user changed `burnPercent >= 80` to `burnPercent > 80` in
+`evaluateBudgetAlerts`. Only A4-01 failed at exactly 80% spend.
+`expect(alerts).toHaveLength(expected.length)` at
+`tests/b3-features.test.js:479:22` expected one alert and received an empty
+array. The user restored `>= 80`. Codex verified the source against
+`0c262d8` and confirmed that existing tests were preserved. This single
+intentional failure is excluded from final failures.
+
+| Metric | Activity 3 baseline | Activity 4 final |
+|---|---:|---:|
+| Backend suites | 12 | 12 |
+| Backend tests passed | 58 | 61 |
+| Frontend files | 4 | 4 |
+| Frontend tests passed | 24 | 24 |
+| Unique automated tests passed | 82 | 85 |
+| New Activity 4 tests | 0 | 3 |
+| Final failed tests | 0 | 0 |
+| Backend lint | Passed | Passed |
+| Intentional mutation detected | Not performed | Yes |
+
+#### Terminal and editor evidence
+
+The PNG captures below show their own timings. Different durations represent
+separate runs. The initial and restored timings without exact screenshot
+matches are recorded from the user's report. Repeat runs add no unique tests.
+
+- [Temporary comparison](./screenshots/activity4/a4-mutation-code-change.png) and [A4-01 failure, 10.497 s](./screenshots/activity4/a4-mutation-test-failure.png)
+- [Targeted pass, 10.793 s](./screenshots/activity4/a4-targeted-tests-pass.png) and [restored targeted pass, 10.204 s](./screenshots/activity4/a4-restored-tests-pass.png)
+- [Backend pass, 20.98 s](./screenshots/activity4/a4-backend-tests-pass.png) and [additional backend pass, 22.151 s](./screenshots/activity4/a4-final-backend-tests.png)
+- [Frontend pass, 7.38 s](./screenshots/activity4/a4-frontend-tests-pass.png) and [backend lint](./screenshots/activity4/a4-lint-pass.png)
+
+See the [Activity 4 log](./CODE0_LOG.md#activity-4---test-writer--step-3---final-verification)
+for the coverage review and implementation. Existing rounding remains unchanged.
+Concurrent evaluation, A3-07 and A3-08 remain outside these results.
+
 ## 2. Manual End-to-End Test Script
 
 **Prerequisites:**

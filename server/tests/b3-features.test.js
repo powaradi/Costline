@@ -2,6 +2,7 @@ import request from 'supertest';
 import { app } from '../src/app.js';
 import { Alert } from '../src/models/alert.js';
 import { Budget } from '../src/models/budget.js';
+import { CostEntry } from '../src/models/cost-entry.js';
 import * as alertsService from '../src/services/alerts-service.js';
 import { clearTestDb, closeTestDb, connectTestDb } from './db-helper.js';
 
@@ -445,5 +446,94 @@ describe('B3: Budgets, Analytics, Alerts, Savings, Reports, Demo Data', () => {
 
     const remainingAlerts = await agent.get('/api/v1/alerts');
     expect(remainingAlerts.body.data.some((a) => a.type === 'budget_100')).toBe(true);
+  });
+});
+
+describe('Activity 4: alert evaluation', () => {
+  const costFields = { provider: 'AWS', service: 'EC2', environment: 'prod' };
+
+  function addCost(agent, project, date, amount) {
+    return agent.post('/api/v1/costs').send({ ...costFields, project, date, amount }).expect(201);
+  }
+
+  it('A4-01 raises budget alerts at 80% and 100% and resets spend at the UTC month boundary', async () => {
+    const { agent, workspaceId, webAppId } = await setupWorkspace();
+    for (const month of ['2024-01', '2024-02']) {
+      await agent.put('/api/v1/budgets').send({ project: webAppId, month, amount: 100 }).expect(200);
+    }
+
+    const warning = { type: 'budget_80', severity: 'warning', month: '2024-01' };
+    const critical = { type: 'budget_100', severity: 'critical', month: '2024-01' };
+    // Totals: 79.99, 80.00, 80.01, 99.99, 100.00, 100.01, then 0.01 in February.
+    for (const [date, amount, expected] of [
+      ['2024-01-31', 79.99, []],
+      ['2024-01-31', 0.01, [warning]],
+      ['2024-01-31', 0.01, [warning]],
+      ['2024-01-31', 19.98, [warning]],
+      ['2024-01-31', 0.01, [warning, critical]],
+      ['2024-01-31', 0.01, [warning, critical]],
+      ['2024-02-01', 0.01, [warning, critical]],
+    ]) {
+      await addCost(agent, webAppId, date, amount);
+      const alerts = await Alert.find({ workspace: workspaceId, project: webAppId }).lean();
+      expect(alerts).toHaveLength(expected.length);
+      for (const item of expected) {
+        expect(alerts).toContainEqual(expect.objectContaining(item));
+      }
+    }
+  });
+
+  it('A4-02 combines same-day costs and applies the strict seven-day spike threshold across months', async () => {
+    const { agent, workspaceId, webAppId } = await setupWorkspace();
+    for (let day = 25; day <= 31; day += 1) {
+      await addCost(agent, webAppId, `2024-01-${day}`, 1000);
+    }
+
+    const filter = { workspace: workspaceId, project: webAppId, type: 'spike' };
+    await addCost(agent, webAppId, '2024-02-01', 2000);
+    expect(await Alert.countDocuments(filter)).toBe(0);
+
+    await addCost(agent, webAppId, '2024-02-01', 0.01);
+    const spikes = await Alert.find(filter).lean();
+    expect(spikes).toHaveLength(1);
+    expect(spikes[0]).toMatchObject({
+      severity: 'critical',
+      month: '2024-02',
+      day: new Date('2024-02-01T00:00:00Z'),
+      meta: { dayTotal: 2000.01, previous7DayAverage: 1000 },
+    });
+  });
+
+  it('A4-03 evaluates only the requested workspace when both qualify for alerts', async () => {
+    const a = await setupWorkspace();
+    const b = await setupWorkspace('adminB@beta.in', 'Beta Cloud');
+    // API writes would evaluate both workspaces before the isolation check.
+    for (const { workspaceId, webAppId } of [a, b]) {
+      const scope = { workspace: workspaceId, project: webAppId };
+      await Budget.create({ ...scope, month: '2024-02', amountPaise: 200000 });
+      await CostEntry.create({
+        ...scope,
+        ...costFields,
+        date: new Date('2024-02-01T00:00:00Z'),
+        amountPaise: 250000,
+      });
+    }
+
+    async function checkAlerts({ workspaceId, webAppId }) {
+      const alerts = await Alert.find({ workspace: workspaceId }).sort({ type: 1 }).lean();
+      expect(alerts.map((alert) => alert.type)).toEqual(['budget_100', 'budget_80', 'spike']);
+      for (const alert of alerts) {
+        expect(alert.project.toString()).toBe(webAppId);
+      }
+      return alerts.map((alert) => alert._id.toString());
+    }
+
+    await alertsService.evaluate(a.workspaceId);
+    const originalIds = await checkAlerts(a);
+    expect(await Alert.countDocuments({ workspace: b.workspaceId })).toBe(0);
+
+    await alertsService.evaluate(b.workspaceId);
+    await checkAlerts(b);
+    expect(await checkAlerts(a)).toEqual(originalIds);
   });
 });

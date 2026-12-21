@@ -361,3 +361,232 @@ personal sign-off for each case remains **Pending Verification**.
   modes and zero inserted costs.
 
   [Control](./screenshots/activity3/after-fix/a3-03-control-after-fix.png) / [Malformed file](./screenshots/activity3/after-fix/a3-03-malformed-after-fix.png) / [HTTP 400](./screenshots/activity3/after-fix/a3-03-api-after-fix.png)
+
+## Activity 4 - Test Writer | Step 1 - Existing alert coverage
+
+**21 December 2026 | Codex within Code0, Test Writer | test/qa-fixes at 0c262d8**
+
+**Request.** Independently review alert coverage after Activity 3 and propose
+small, non-duplicate tests. This was a static review of the working tree.
+No tests were added, changed or run. The user's verified baseline remains
+58 backend tests in 12 suites, 24 frontend tests in four files, backend lint
+passed and A3-01 through A3-03 passed. T1 and Activity 3 are prior work.
+
+### What the service does
+
+The [requirements](./CONTEXT.md) define monthly project thresholds, strict
+spike comparisons and idempotent creation. In [alerts-service.js](../server/src/services/alerts-service.js),
+`evaluate(workspaceId)` runs both evaluators. Budget evaluation groups spend
+by project and UTC month and compares the two-decimal percentage from
+[`burnStatus`](../server/src/utils/finance.js). The two checks are independent.
+Spike evaluation sums each project's UTC day, looks back seven calendar days
+with missing days worth zero and calls `detectSpike`. The daily total must
+exceed both the minimum and the multiplier times the average.
+
+The [alert index](../server/src/models/alert.js) makes workspace, project,
+type, month and day unique. Monthly alerts use a null day. The test database
+initializes the index in `server/tests/db-helper.js`. `createAlertIdempotent`
+ignores duplicate key error 11000 and rethrows other errors. Cost creation,
+editing, confirmed imports and budget upserts trigger evaluation. This matters
+when a test needs to observe the first evaluation in isolation.
+
+### Existing tests and assertions
+
+References below separate pure calculations, direct service calls with
+MongoDB, and Supertest requests. A single test can exercise multiple layers.
+
+| Ref | Existing test | What its assertions establish |
+|---|---|---|
+| F1 | [finance.test.js](../server/tests/finance.test.js) - `classifies ok (<80), warning (80..99.99), and over (>=100)` | Utility. Against 1000, 799 is OK, 800 and 995 warn, 1000 and 1250 are over. 799.96 rounds to 80 and 999.99 to 100 before classification. |
+| F2 | Same file - `handles zero budget cleanly` | Utility. Zero spend against zero is OK. Positive spend against zero returns 100 and over. |
+| F3 | Same file - `handles zero previous average without NaN and enforces default 184785 paise floor` | Utility. With no history, 50000 and 184785 paise return false, 184786 returns true. |
+| F4 | Same file - `requires day total to exceed both 2x the previous 7-day average and 184785 paise by default` | Utility. For 700000 previous paise, 200000 fails and 200001 succeeds. A day above the relative threshold but below the floor fails. |
+| F5 | Same file - `supports custom multiplier and minimum amount including 0` | Utility. Covers multipliers 3 and 1.5, a positive day with zero minimum and zero history, and no spike for zero spend. |
+| B1 | [b3-features.test.js](../server/tests/b3-features.test.js) - `evaluates budget & cross-month spike alerts idempotently and supports acknowledge & count` | API setup, direct service and DB checks. Seven January days at INR 500, February 1 at INR 2500 and February budget INR 2000. Two explicit evaluations leave three documents and three open alerts. The filtered API returns one spike. B cannot acknowledge A's alert (404). A member acknowledges it and reevaluation leaves two open. |
+| B2 | Same file - `manages budgets with admin-only writes, burn statuses, and workspace isolation` | Budget API returns 85% warning and 120% over. B's list excludes A's project. These are budget responses, not alert assertions. |
+| B3 | Same file - `seeds deterministic demo data producing >= 3 alerts and resets ONLY demo data` | API. Manual spend 125 against 100. At least three open alerts after seed and a budget_100 survives reset. |
+| B4 | Same file - `A3-01 lists historical open alerts after their project is deleted` | API. A directly inserted budget_80 remains readable and acknowledgeable with a null project. Creation by evaluation is outside this test. |
+| W1 | [workspace-settings.test.js](../server/tests/workspace-settings.test.js) - `supports GET/PATCH workspace settings with role checks, validation (422), partial updates, and workspace isolation` | API. Changing A's settings leaves B at 2 and INR 1847.85. Member writes return 403 and invalid settings 422. |
+| W2 | Same file - `falls back to defaults in evaluateSpikeAlerts when workspace fields are missing in DB` | API writes plus direct evaluation after unsetting settings. One spike has dayTotal 2500, threshold 1847.85 and multiplier 2. |
+| W3 | Same file - `uses overridden settings to create or prevent spike alerts, and honors minimum 0` | API and service. A has no spike at 4x for 2500 versus 1000 average, then one at 1.5x after explicit evaluation. B's first INR 50 day produces one spike with threshold 0 and multiplier 2. |
+
+The [client test](../client/tests/c3-pages.test.jsx) `acknowledges an open alert on AlertsPage and refreshes open badge count`
+uses mocked API responses. It covers UI behaviour only. The seed test
+`creates demo workspace, admin + member logins, demo collections, and alerts`
+in [seed.test.js](../server/tests/seed.test.js) checks at least three alerts,
+which does not establish exact threshold or alert identity.
+
+### Coverage decisions
+
+| Scenario | Status and reason | Additional coverage |
+|---|---|---|
+| Evaluate twice | **Exists** for sequential replay (B1). The three-document count and spike filter catch ordinary duplication. The comment naming the two budget alerts is not a type assertion. | Skip another count-only test. Check exact budget types in proposal 1. |
+| 80% warning | **Partial**. F1 covers equality. B2 checks 85% status. B1 crosses both thresholds at once and B4 seeds its alert. | Proposal 1 must show warning only at 80%. |
+| 100% exceeded | **Partial**. F1 covers equality. B1 and B3 use 125%. Neither proves creation at exactly 100%. | Proposal 1 must retain the warning and add one critical alert. |
+| Immediately below and above | **Partial**. F1 explicitly covers rounding up from below. Persisted alerts one paisa either side are missing. F4 already checks relative spike equality and one paisa above. | Use a small budget so one paisa changes the displayed percentage. Preserve F1 and leave A3-07 unchanged. |
+| UTC month boundary | **Partial**. B1 crosses January to February, but 2500 would also spike if January were dropped. No assertion checks the prior average or independent monthly budget buckets. | Proposals 1 and 2 distinguish reset of monthly spend from continuity of spike history. |
+| Zero previous average | **Exists** at utility level (F3, F5) and via a first-day cost with minimum zero (W3). Default floor equality at service level is indirect. | No duplicate zero-history test needed. F3 already pins the default cutoff. |
+| Configurable thresholds | **Exists** across utility, API and service (F5, W1-W3). Includes fallback, explicit zero and a fractional multiplier. | No repeat of settings CRUD or multiplier switching. |
+| Workspace isolation during evaluation | **Partial**. B1, B2 and W1-W3 cover access and separate settings. No test makes both workspaces eligible before evaluating only one. | Proposal 3 checks the actual writes in both workspaces. |
+| Multiple same-day entries | **Missing** for a combined daily total crossing the strict spike threshold. B1 uses one entry per day. | Proposal 2 checks aggregation and stored metadata. |
+| Other edges | **Missing** for concurrent replay and zero-budget alert creation. Sequential B1 does not prove concurrent safety. F2 classifies burn but the service skips non-positive budgets. | A later concurrency check could expect one document per unique key. Defer zero-budget notification expectations until policy is explicit. |
+
+### Recommended tests for Step 2 only
+
+Use the existing Jest, Supertest and MongoDB setup in
+`server/tests/b3-features.test.js`. Each proposal starts with an independent
+workspace and fixed past dates. Amounts below are INR at the API boundary.
+
+1. **Create each monthly budget alert at its rounded threshold.** Set a
+   January 2024 budget of 100. Post 79.99, then increments of 0.01, 0.01,
+   19.98, 0.01 and 0.01. Read the project's budget alerts after each write.
+   Expect none at 79.99, only one warning budget_80 at 80.00, 80.01 and
+   99.99, then one warning and one critical budget_100 at 100.00 and 100.01.
+   With a February budget of 100, a February 1 cost of 0.01 must create no
+   February alert. January's pair must remain. This checks UTC month grouping
+   without changing rounding or relying on a total count alone.
+2. **Carry the seven-day average across a month and combine same-day costs.**
+   Seed January 25-31, 2024 at 1000 each. February 1 spend of 2000 exceeds
+   the default floor but equals twice the average, so expect no spike.
+   Add 0.01 on February 1. Expect one critical spike for that project and day,
+   month 2024-02, dayTotal 2000.01 and previous7DayAverage 1000.
+   Ignoring January would fire early. Evaluating entries separately would miss it.
+3. **Evaluate only the requested workspace.** Use existing workspace helpers
+   and insert costs and budgets directly into the test database to avoid
+   automatic evaluation. Give each workspace a distinct project, one cost
+   of 250000 paise on February 1, 2024 and a 200000-paise February budget.
+   With default settings and no history, evaluate A only. Expect exactly
+   budget_80, budget_100 and spike for A's project and no alerts in B.
+   Then evaluate B. Expect the same three types for B's project with A's
+   original IDs and count unchanged. This proves B really was eligible.
+
+**Outcome.** Review and recommendations only. No Activity 4 test results or
+new business rules. The key interview distinction is that a correct computed
+percentage, a persisted alert and an API response prove different behaviours.
+
+## Activity 4 - Test Writer | Step 2 - Alert regression tests
+
+**21 December 2026 | Codex within Code0 | test/qa-fixes**
+
+The user requested the three missing integration cases from Step 1 without
+changing production behaviour. Added them to [b3-features.test.js](../server/tests/b3-features.test.js)
+using the existing Jest hooks, MongoMemoryServer and fresh workspaces.
+No live development data was used. The original tests, including Activity 3,
+are unchanged. All three exercise [alerts-service.js](../server/src/services/alerts-service.js)
+through its public evaluation path.
+
+### A4-01 raises budget alerts at 80% and 100% and resets spend at the UTC month boundary
+
+- **Gap and target.** Utility classifications and API budget statuses did
+  not establish when `evaluateBudgetAlerts` persists each alert. Budget and
+  cost requests trigger `evaluate` through the existing write paths.
+- **Setup.** Set INR 100 budgets for January and February 2024. January 31
+  costs of 79.99, 0.01, 0.01, 19.98, 0.01 and 0.01 move spend one paisa
+  below, onto and above both thresholds. Add 0.01 on February 1.
+- **Assertions.** Require HTTP 200 for budgets and 201 for costs. After each
+  cost, check exact document count and membership by type, severity and month.
+  Expect no alert at 79.99, only budget_80 warning at 80, 80.01 and 99.99,
+  then that warning plus budget_100 critical at 100 and 100.01. Only the
+  January pair should remain after the February cost.
+- **Value.** Catches exclusive comparisons, premature alerts, duplicates,
+  incorrect severity and spend leaking into February. Existing rounding stays intact.
+
+### A4-02 combines same-day costs and applies the strict seven-day spike threshold across months
+
+- **Gap and target.** The earlier spike would still fire with January missing.
+  Exercise `evaluateSpikeAlerts` and [detectSpike](../server/src/utils/finance.js)
+  with a case where retaining January changes the answer.
+- **Setup and assertions.** Require HTTP 201 for each cost. Post INR 1000
+  daily on January 25-31, 2024. At INR 2000 on February 1 expect zero spike
+  documents. Add INR 0.01 that day and require exactly one critical spike
+  for that project at UTC midnight, month 2024-02, dayTotal 2000.01 and
+  previous7DayAverage 1000.
+- **Value.** The default floor is already exceeded. Dropping January or
+  accepting equality fires early. Checking entries separately misses the spike.
+
+### A4-03 evaluates only the requested workspace when both qualify for alerts
+
+- **Gap and target.** Access-control checks could pass even if `evaluate`
+  wrote alerts outside the requested workspace. Exercise both evaluators directly.
+- **Setup.** Insert one February budget of 200000 paise and one February 1,
+  2024 cost of 250000 paise per workspace on distinct projects. Direct model
+  writes avoid premature API evaluation. Both qualify at 125% with no history.
+- **Assertions.** Evaluate A. Require exactly budget_100, budget_80 and spike,
+  each referencing A's project, and zero documents in B. Evaluate B, check its
+  types and project, then compare A's type-sorted ID list with its original.
+- **Value.** Catches cross-workspace creation, incorrect project attribution,
+  missing or duplicate types and replacement of A's alerts. Evaluating B
+  positively confirms that its initial empty result was meaningful.
+
+### Execution and outcome
+
+Node syntax checking and backend ESLint passed. A separate Node check of
+the cost validator and finance utilities produced 79.99, 80, 80.01, 99.99,
+100 and 100.01 percent, spike false then true, and 125% with spike true
+for the isolation fixture. This checked inputs and arithmetic only.
+
+Both targeted and full Jest commands exited 1 before assertions. Writing
+the temporary haste map failed with EPERM. Elevated retries failed during
+launcher setup. The verified baseline remains 58 backend tests across 12
+suites. Source now has 61 tests in those suites. All three new cases and
+the complete run remain **Pending Verification**. See [local commands and
+the proposed A4-01 mutation](./TESTING.md#activity-4-alert-tests). No mutation
+was performed.
+
+## Activity 4 - Test Writer | Step 3 - Final verification
+
+**21 December 2026 | test/qa-fixes | Complete.** The user's successful local
+PowerShell runs resolve Step 2's pending automated checks. Codex within Code0
+reviewed the evidence and repository during this documentation step without
+rerunning tests or repeating the mutation.
+
+### Contribution and verified behaviour
+
+Test Writer compared existing utility, service and API assertions to identify
+gaps in persisted alert behaviour. Only the three integration cases added to
+[b3-features.test.js](../server/tests/b3-features.test.js#L452) count as new.
+Earlier Antigravity and Activity 3 tests remain baseline coverage. Code0's
+Step 2 validator and arithmetic checks did not exercise persistence. Its Jest
+runs stopped at EPERM before assertions.
+
+| Test | User's initial and restored results | What the assertions establish |
+|---|---|---|
+| A4-01 | Passed both | With INR 100 budgets, the exact counts and January alert types and severities match at 79.99, 80, 80.01, 99.99, 100 and 100.01. February 1 spend of 0.01 leaves only the January pair. |
+| A4-02 | Passed both | Seven January days at INR 1000 give no spike at 2000 on February 1. Adding 0.01 that day produces one critical spike with the expected UTC day, month, daily total and prior average. |
+| A4-03 | Passed both | Both workspaces qualify with 250000 paise spent against 200000. Evaluating A produces both budget types and a spike for its project while B stays empty. Evaluating B produces its own three and preserves A's alert IDs. |
+
+### User's controlled mutation
+
+The user [changed the 80% comparison](./screenshots/activity4/a4-mutation-code-change.png)
+in `evaluateBudgetAlerts` from `if (burnPercent >= 80) {` to
+`if (burnPercent > 80) {` and ran `npm test -- --testNamePattern="A4-"`.
+At exactly 80%, A4-01 [failed as intended](./screenshots/activity4/a4-mutation-test-failure.png).
+`expect(alerts).toHaveLength(expected.length)` at
+`tests/b3-features.test.js:479:22` expected 1 and received 0 with `[]`.
+A4-02 and A4-03 passed. The user restored the inclusive condition and all
+three passed again. This demonstrates detection of one specific mutation.
+It provides no overall mutation coverage percentage.
+
+### Final results and repository checks
+
+The initial local full runs passed 61 backend tests in 26.383 s and 24
+frontend tests in 8.52 s. After restoration the user reported 61/61 in
+23.611 s and 24/24 in 7.38 s. Backend lint passed both times. The final
+total rose from 82 to **85 unique passing tests**, with zero final failures.
+All three Activity 3 regressions remained green. See the [execution record
+and eight screenshots](./TESTING.md#activity-4-final-verification) for
+filtered results, additional runs and non-fatal diagnostics.
+
+Codex confirmed `if (burnPercent >= 80) {` at
+[alerts-service.js line 107](../server/src/services/alerts-service.js#L107).
+The service matches Activity 3 commit `0c262d8`. No temporary mutation remains.
+The test diff adds only the CostEntry import and a new describe block
+(90 lines added, none removed). No existing assertions were weakened.
+Git's whitespace check passed. Git also reported a Windows line-ending warning.
+
+**Interview points.** Testing equality exposes a strict-versus-inclusive
+comparison that above-threshold examples miss. The January history makes the
+February equality check meaningful. Evaluating B after checking it is empty
+proves it was eligible. The isolation test runs sequentially. Concurrent
+evaluation remains unverified. Existing rounding is preserved and A3-07,
+A3-08 and other unresolved findings retain their previous status.

@@ -2,9 +2,13 @@ import { Router } from 'express';
 import * as authController from '../controllers/auth-controller.js';
 import { asyncHandler } from '../middleware/async-handler.js';
 import { requireAuth } from '../middleware/auth.js';
-import { authRateLimiter } from '../middleware/rate-limiter.js';
+import { authRateLimiter, changePasswordRateLimiter } from '../middleware/rate-limiter.js';
 import { validate } from '../middleware/validate.js';
-import { loginSchema, registerSchema } from '../validators/auth-validators.js';
+import {
+  changePasswordSchema,
+  loginSchema,
+  registerSchema,
+} from '../validators/auth-validators.js';
 
 const router = Router();
 
@@ -17,5 +21,12 @@ router.post(
 router.post('/login', authRateLimiter, validate(loginSchema), asyncHandler(authController.login));
 router.post('/logout', asyncHandler(authController.logout));
 router.get('/me', requireAuth, asyncHandler(authController.me));
+router.post(
+  '/change-password',
+  changePasswordRateLimiter,
+  requireAuth,
+  validate(changePasswordSchema),
+  asyncHandler(authController.changePassword)
+);
 
 export default router;

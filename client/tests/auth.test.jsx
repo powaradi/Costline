@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { vi } from 'vitest';
@@ -292,5 +292,94 @@ describe('TASK C1: Real Auth Integration & Route Guards', () => {
     });
 
     expect(await screen.findByRole('heading', { name: /LOG IN/i })).toBeInTheDocument();
+  });
+
+  it('shows Change password menu item for admin and member, validates mismatch, maps 400 error to field, and redirects on success', async () => {
+    const user = userEvent.setup();
+    const adminUser = {
+      id: 'usr-1',
+      name: 'Asha Rao',
+      email: 'asha@acme.in',
+      role: 'admin',
+      workspace: { id: 'ws-1', name: 'Acme Real', currency: 'INR' },
+    };
+    const memberUser = {
+      id: 'usr-2',
+      name: 'Rohan Mehta',
+      email: 'rohan@acme.in',
+      role: 'member',
+      workspace: { id: 'ws-1', name: 'Acme Real', currency: 'INR' },
+    };
+
+    // Admin sees Change password menu item
+    vi.spyOn(apiClient, 'get').mockImplementation((url) => {
+      if (url === '/auth/me') return Promise.resolve({ data: { data: { user: adminUser } } });
+      if (url === '/alerts/count') return Promise.resolve({ data: { data: { count: 0 } } });
+      return Promise.reject(new Error(`Unexpected GET ${url}`));
+    });
+    const { unmount } = renderWithAuth({ initialEntries: ['/app/overview'] });
+    await user.click(await screen.findByRole('button', { name: /Account menu \(Asha Rao\)/i }));
+    expect(screen.getByRole('menuitem', { name: /Change password/i })).toBeInTheDocument();
+    unmount();
+
+    // Member opens Change password, tests mismatch, 400 INVALID_CURRENT_PASSWORD without logout, then success redirect
+    vi.restoreAllMocks();
+    vi.spyOn(apiClient, 'get').mockImplementation((url) => {
+      if (url === '/auth/me') return Promise.resolve({ data: { data: { user: memberUser } } });
+      if (url === '/alerts/count') return Promise.resolve({ data: { data: { count: 0 } } });
+      return Promise.reject(new Error(`Unexpected GET ${url}`));
+    });
+    const postSpy = vi
+      .spyOn(apiClient, 'post')
+      .mockRejectedValueOnce(
+        new ApiError({
+          status: 400,
+          code: 'INVALID_CURRENT_PASSWORD',
+          message: 'Current password is incorrect',
+        })
+      )
+      .mockResolvedValueOnce({
+        data: { data: { message: 'Password changed. Please log in again.' } },
+      });
+
+    renderWithAuth({ initialEntries: ['/app/overview'] });
+    await user.click(await screen.findByRole('button', { name: /Account menu \(Rohan Mehta\)/i }));
+    await user.click(screen.getByRole('menuitem', { name: /Change password/i }));
+
+    const dialog = await screen.findByRole('dialog', { name: /Change Password/i });
+    const currentInput = within(dialog).getByLabelText(/^Current Password/i);
+    const newInput = within(dialog).getByLabelText(/^New Password/i);
+    const confirmInput = within(dialog).getByLabelText(/^Confirm New Password/i);
+
+    // Mismatch error blocks submit
+    await user.type(currentInput, 'TempPass1');
+    await user.type(newInput, 'NewPass22');
+    await user.type(confirmInput, 'DifferentPass9');
+    await user.click(within(dialog).getByRole('button', { name: /^Change password$/i }));
+    expect(await within(dialog).findByText(/do not match/i)).toBeInTheDocument();
+    expect(postSpy).not.toHaveBeenCalled();
+
+    // Wrong current password (400) shows as field error and does NOT log user out
+    await user.clear(confirmInput);
+    await user.type(confirmInput, 'NewPass22');
+    await user.click(within(dialog).getByRole('button', { name: /^Change password$/i }));
+    expect(await within(dialog).findByText(/Current password is incorrect/i)).toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: /Change Password/i })).toBeInTheDocument();
+
+    // Valid change succeeds, shows toast & redirects to /login with re-login message
+    await user.clear(currentInput);
+    await user.type(currentInput, 'CorrectTemp1');
+    await user.click(within(dialog).getByRole('button', { name: /^Change password$/i }));
+
+    await waitFor(() => {
+      expect(postSpy).toHaveBeenLastCalledWith('/auth/change-password', {
+        currentPassword: 'CorrectTemp1',
+        newPassword: 'NewPass22',
+      });
+      expect(screen.getByRole('heading', { name: /LOG IN/i })).toBeInTheDocument();
+    });
+    expect(
+      screen.getAllByText('Password changed. Please log in again.').length
+    ).toBeGreaterThanOrEqual(1);
   });
 });

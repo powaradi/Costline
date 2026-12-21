@@ -243,7 +243,7 @@ describe('TASK C3: Remaining Pages API Integration', () => {
     renderAppRoute('/app/alerts');
 
     expect(await screen.findByText('BigQuery backfill spike')).toBeInTheDocument();
-    expect(screen.getByLabelText('1 open alerts')).toBeInTheDocument();
+    expect(await screen.findByLabelText('1 open alerts')).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: /Acknowledge/i }));
 

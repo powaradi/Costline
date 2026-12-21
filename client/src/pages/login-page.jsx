@@ -41,6 +41,7 @@ export function LoginPage() {
   });
 
   const fromLocation = location.state?.from;
+  const statusMessage = location.state?.message;
   const redirectTo = fromLocation
     ? `${fromLocation.pathname}${fromLocation.search || ''}${fromLocation.hash || ''}`
     : '/app/overview';
@@ -126,6 +127,16 @@ export function LoginPage() {
               LOG IN
             </h2>
             <p className="font-body text-base text-text/85">Sign in to your COSTLINE workspace.</p>
+
+            {statusMessage && !formError && (
+              <div
+                role="status"
+                aria-live="polite"
+                className="bg-surface-2 border-[3px] border-success shadow-hard-sm p-3"
+              >
+                <p className="font-mono text-xs font-semibold text-success">{statusMessage}</p>
+              </div>
+            )}
 
             {formError && (
               <div

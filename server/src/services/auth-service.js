@@ -101,6 +101,45 @@ export async function revokeUserTokens(userId) {
   await User.updateOne({ _id: userId }, { $inc: { tokenVersion: 1 } });
 }
 
+export async function changePassword(userId, { currentPassword, newPassword }) {
+  const user = await User.findById(userId);
+  if (!user) {
+    throw new AppError(401, 'UNAUTHORIZED', 'Authentication required');
+  }
+
+  const passwordMatches = await bcrypt.compare(currentPassword, user.passwordHash);
+  if (!passwordMatches) {
+    // Use 400 (not 401) so an authenticated user isn't logged out by the client 401 interceptor
+    throw new AppError(400, 'INVALID_CURRENT_PASSWORD', 'Current password is incorrect');
+  }
+
+  if (newPassword === currentPassword) {
+    throw new AppError(
+      422,
+      'VALIDATION_ERROR',
+      'New password must be different from your current password',
+      [
+        {
+          path: 'newPassword',
+          message: 'New password must be different from your current password',
+        },
+      ]
+    );
+  }
+
+  const nextHash = await bcrypt.hash(newPassword, BCRYPT_ROUNDS);
+  await User.updateOne(
+    { _id: user._id },
+    {
+      $set: {
+        passwordHash: nextHash,
+        mustChangePassword: false,
+      },
+      $inc: { tokenVersion: 1 },
+    }
+  );
+}
+
 export async function getCurrentUser(userId) {
   const user = await User.findById(userId)
     .populate('workspace', 'name currency')

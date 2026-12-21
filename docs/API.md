@@ -95,6 +95,34 @@ curl -i -b cookies.txt http://localhost:5000/api/v1/auth/me
 
 ---
 
+### `POST /auth/change-password`
+Changes the password for the authenticated user (`req.user`). Requires authentication (`admin` or `member`) and uses the auth rate limiter (`10 requests / minute`).
+
+- **Rules**: `newPassword` uses the same rules as registration (8–128 characters, at least one letter and one number) and must differ from `currentPassword`.
+- **Behaviour**: Verifies `currentPassword` (returns `400 INVALID_CURRENT_PASSWORD` if wrong, not `401`), hashes `newPassword`, sets `mustChangePassword` to `false`, increments `tokenVersion` (revoking all active tokens for that user), sends `Cache-Control: no-store`, and clears the `token` cookie.
+
+```bash
+curl -i -b cookies.txt -c cookies.txt -X POST http://localhost:5000/api/v1/auth/change-password \
+  -H "Content-Type: application/json" \
+  -d '{
+    "currentPassword": "OldPassword1",
+    "newPassword": "NewPassword2"
+  }'
+```
+
+**Response (`200 OK`, header `Cache-Control: no-store`)**
+```json
+{
+  "data": {
+    "message": "Password changed. Please log in again."
+  }
+}
+```
+
+**Error Responses**: `400 INVALID_CURRENT_PASSWORD`, `401 UNAUTHORIZED`, `422 VALIDATION_ERROR`, `429 RATE_LIMIT_EXCEEDED`.
+
+---
+
 ## Users (Admin Only)
 
 All `/users` endpoints require `role === "admin"` and are scoped to the caller's workspace.

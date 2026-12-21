@@ -29,6 +29,12 @@ export const authRateLimiter = createJsonRateLimiter({
   message: 'Too many authentication attempts. Please try again in a minute.',
 });
 
+export const changePasswordRateLimiter = createJsonRateLimiter({
+  windowMs: 60 * 1000,
+  max: 10,
+  message: 'Too many password change attempts. Please try again in a minute.',
+});
+
 export const heavyRateLimiter = createJsonRateLimiter({
   windowMs: 60 * 1000,
   max: 30,

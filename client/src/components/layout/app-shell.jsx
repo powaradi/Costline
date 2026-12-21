@@ -4,6 +4,7 @@ import {
   Bell,
   FileText,
   FolderKanban,
+  KeyRound,
   LayoutDashboard,
   LogOut,
   Menu,
@@ -27,6 +28,7 @@ import { fetchOpenAlertsCount } from '../../api/alerts';
 import { useAuth } from '../../features/auth/auth-context';
 import { useTheme } from '../../hooks/use-theme';
 import { useMockStore } from '../../mocks/mock-data';
+import { ChangePasswordModal } from '../auth/change-password-modal';
 import { Badge, CommandPalette } from '../ui';
 
 const ICON_PROPS = {
@@ -53,6 +55,7 @@ export function AppShell() {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
+  const [changePasswordOpen, setChangePasswordOpen] = useState(false);
   const [inspector, setInspector] = useState(null);
   const navigate = useNavigate();
   const location = useLocation();
@@ -292,6 +295,24 @@ export function AppShell() {
                 <button
                   type="button"
                   role="menuitem"
+                  onClick={() => {
+                    setUserMenuOpen(false);
+                    setChangePasswordOpen(true);
+                  }}
+                  className="min-h-[40px] px-2.5 text-left font-mono text-xs uppercase text-text hover:bg-surface-2 inline-flex items-center gap-2 cursor-pointer"
+                >
+                  <KeyRound
+                    className="h-4 w-4"
+                    strokeWidth={2}
+                    strokeLinecap="square"
+                    strokeLinejoin="miter"
+                    aria-hidden="true"
+                  />
+                  <span>Change password</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
                   disabled={isLoggingOut}
                   onClick={() => {
                     setUserMenuOpen(false);
@@ -466,6 +487,10 @@ export function AppShell() {
       )}
 
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} commands={commands} />
+      <ChangePasswordModal
+        open={changePasswordOpen}
+        onClose={() => setChangePasswordOpen(false)}
+      />
     </div>
   );
 }

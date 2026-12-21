@@ -284,8 +284,9 @@ export function SavingsPage() {
   const isErrorPage = !isMockMode && (savingsQuery.isError || summaryQuery.isError);
 
   return (
-    <PageStateFrame
-      eyebrow="06 / CLOUD FINANCE"
+    <>
+      <PageStateFrame
+        eyebrow="06 / CLOUD FINANCE"
       title="SAVINGS BOARD"
       subtitle="Find, track, and close opportunities to reduce monthly spend."
       isLoading={isLoadingPage}
@@ -421,6 +422,7 @@ export function SavingsPage() {
           );
         })}
       </div>
+    </PageStateFrame>
 
       <Modal
         open={modalOpen}
@@ -497,6 +499,6 @@ export function SavingsPage() {
         loading={deleteMutation.isPending}
         onConfirm={handleConfirmDelete}
       />
-    </PageStateFrame>
+    </>
   );
 }

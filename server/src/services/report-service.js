@@ -26,13 +26,17 @@ async function writeChunk(writable, chunk) {
   return true;
 }
 
-export async function streamMonthlyCsv(workspaceId, month, writable) {
+export async function streamMonthlyCsv(workspaceId, month, writable, onBeforeStream) {
   const range = parseMonthRange(month);
 
   const [summary, projectBudgets] = await Promise.all([
     analyticsService.getSummary(workspaceId, month),
     budgetService.listBudgetsForMonth(workspaceId, month),
   ]);
+
+  if (typeof onBeforeStream === 'function') {
+    onBeforeStream();
+  }
 
   const summaryBlock = Papa.unparse([
     ['Month', sanitizeCsvCell(summary.month)],

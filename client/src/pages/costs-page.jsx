@@ -3,7 +3,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tansta
 import { AlertTriangle, Download, Plus, Trash2, Upload } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useForm } from 'react-hook-form';
-import { useOutletContext, useSearchParams } from 'react-router-dom';
+import { Link, useOutletContext, useSearchParams } from 'react-router-dom';
 import { z } from 'zod';
 import { applyServerErrors } from '../api/client';
 import {
@@ -725,10 +725,13 @@ export function CostsPage() {
   const isErrorPage = !isMockMode && (costsQuery.isError || projectsQuery.isError);
   const pageErrorMessage = costsQuery.error?.message || projectsQuery.error?.message;
   const isTrulyEmpty = !isLoadingPage && !isErrorPage && !hasActiveFilters && totalCount === 0;
+  const noProjectsAvailable =
+    !editingEntry && (isMockMode ? projects.length === 0 : !projectsQuery.isLoading && projects.length === 0);
 
   return (
-    <PageStateFrame
-      eyebrow="02 / CLOUD FINANCE"
+    <>
+      <PageStateFrame
+        eyebrow="02 / CLOUD FINANCE"
       title="COST LEDGER"
       subtitle="Review, filter, and record every cloud charge."
       isLoading={isLoadingPage}
@@ -907,6 +910,7 @@ export function CostsPage() {
           </div>
         </>
       )}
+    </PageStateFrame>
 
       {/* Add / Edit Drawer */}
       <Drawer
@@ -933,6 +937,7 @@ export function CostsPage() {
               variant="primary"
               type="submit"
               form="cost-drawer-form"
+              disabled={noProjectsAvailable}
               loading={isSubmitting || saveCostMutation.isPending}
             >
               {editingEntry ? 'Save changes' : 'Save cost'}
@@ -943,6 +948,27 @@ export function CostsPage() {
         <p className="font-body text-sm text-text/85 mb-4">
           Record a charge in your workspace ledger.
         </p>
+
+        {noProjectsAvailable && (
+          <div
+            role="alert"
+            className="mb-4 bg-accent/25 border-[3px] border-border shadow-hard-sm p-3 flex flex-col gap-2"
+          >
+            <p className="font-mono text-xs font-semibold text-text">
+              No projects found. Create a project first before recording a cost entry.
+            </p>
+            <Link
+              to="/app/projects"
+              onClick={() => {
+                setDrawerOpen(false);
+                closeActionParam();
+              }}
+              className="font-mono text-xs font-semibold uppercase text-primary underline self-start"
+            >
+              Go to Projects →
+            </Link>
+          </div>
+        )}
 
         {drawerError && (
           <div
@@ -1232,6 +1258,6 @@ export function CostsPage() {
           </div>
         )}
       </Modal>
-    </PageStateFrame>
+    </>
   );
 }

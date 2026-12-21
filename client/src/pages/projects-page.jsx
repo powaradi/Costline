@@ -264,8 +264,9 @@ export function ProjectsPage() {
   const pageErrorMessage = projectsQuery.error?.message || budgetsQuery.error?.message;
 
   return (
-    <PageStateFrame
-      eyebrow="03 / CLOUD FINANCE"
+    <>
+      <PageStateFrame
+        eyebrow="03 / CLOUD FINANCE"
       title="PROJECTS"
       subtitle="See what each project costs and who owns its monthly cap."
       isLoading={isLoadingPage}
@@ -407,61 +408,62 @@ export function ProjectsPage() {
           )}
         </div>
       </Card>
-
-      <Modal
-        open={modalOpen}
-        onClose={() => setModalOpen(false)}
-        title={editing ? 'Edit Project' : 'New Project'}
-        footer={
-          <>
-            <Button variant="ghost" onClick={() => setModalOpen(false)}>
-              Cancel
-            </Button>
-            <Button
-              variant="primary"
-              type="submit"
-              form="project-form"
-              loading={saveMutation.isPending}
-            >
-              {editing ? 'Save' : 'Create'}
-            </Button>
-          </>
-        }
-      >
-        <form id="project-form" onSubmit={handleSave} noValidate className="flex flex-col gap-4">
-          <Input
-            label="Project Name"
-            required
-            value={name}
-            onChange={(e) => {
-              setName(e.target.value);
-              setNameError('');
-            }}
-            error={nameError}
-            placeholder="web-app"
-          />
-          <Textarea
-            label="Description"
-            value={description}
-            onChange={(e) => {
-              setDescription(e.target.value);
-              setDescError('');
-            }}
-            error={descError}
-            placeholder="Short summary of services in this project"
-          />
-        </form>
-      </Modal>
-
-      <ConfirmDialog
-        open={Boolean(deleteTarget)}
-        onClose={() => setDeleteTarget(null)}
-        title="Delete Project"
-        message={`Delete project "${deleteTarget?.name}"? Projects with existing cost entries cannot be removed.`}
-        confirmLabel="Delete"
-        loading={deleteMutation.isPending}
-        onConfirm={handleDelete}
-      />
     </PageStateFrame>
+
+    <Modal
+      open={modalOpen}
+      onClose={() => setModalOpen(false)}
+      title={editing ? 'Edit Project' : 'New Project'}
+      footer={
+        <>
+          <Button variant="ghost" onClick={() => setModalOpen(false)}>
+            Cancel
+          </Button>
+          <Button
+            variant="primary"
+            type="submit"
+            form="project-form"
+            loading={saveMutation.isPending}
+          >
+            {editing ? 'Save' : 'Create'}
+          </Button>
+        </>
+      }
+    >
+      <form id="project-form" onSubmit={handleSave} noValidate className="flex flex-col gap-4">
+        <Input
+          label="Project Name"
+          required
+          value={name}
+          onChange={(e) => {
+            setName(e.target.value);
+            setNameError('');
+          }}
+          error={nameError}
+          placeholder="web-app"
+        />
+        <Textarea
+          label="Description"
+          value={description}
+          onChange={(e) => {
+            setDescription(e.target.value);
+            setDescError('');
+          }}
+          error={descError}
+          placeholder="Short summary of services in this project"
+        />
+      </form>
+    </Modal>
+
+    <ConfirmDialog
+      open={Boolean(deleteTarget)}
+      onClose={() => setDeleteTarget(null)}
+      title="Delete Project"
+      message={`Delete project "${deleteTarget?.name}"? Projects with existing cost entries cannot be removed.`}
+      confirmLabel="Delete"
+      loading={deleteMutation.isPending}
+      onConfirm={handleDelete}
+    />
+    </>
   );
 }

@@ -38,3 +38,10 @@ export async function me(req, res) {
   const user = await authService.getCurrentUser(req.user.id);
   res.status(200).json({ data: { user } });
 }
+
+export async function changePassword(req, res) {
+  await authService.changePassword(req.user.id, req.body);
+  res.set('Cache-Control', 'no-store');
+  res.clearCookie(AUTH_COOKIE_NAME, getClearCookieOptions());
+  res.status(200).json({ data: { message: 'Password changed. Please log in again.' } });
+}

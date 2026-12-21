@@ -3,7 +3,7 @@ import { AppError } from '../utils/app-error.js';
 import { AUTH_COOKIE_NAME, verifyAuthToken } from '../utils/jwt.js';
 import { asyncHandler } from './async-handler.js';
 
-export const requireAuth = asyncHandler(async (req, _res, next) => {
+async function authenticate(req, allowPendingRotation = false) {
   const token = req.cookies?.[AUTH_COOKIE_NAME];
   if (!token) {
     throw new AppError(401, 'UNAUTHORIZED', 'Authentication required');
@@ -15,6 +15,14 @@ export const requireAuth = asyncHandler(async (req, _res, next) => {
     throw new AppError(401, 'UNAUTHORIZED', 'Authentication required');
   }
 
+  if (user.mustChangePassword && !allowPendingRotation) {
+    throw new AppError(
+      403,
+      'PASSWORD_CHANGE_REQUIRED',
+      'Change your temporary password to access the workspace.'
+    );
+  }
+
   req.user = {
     id: user._id.toString(),
     _id: user._id,
@@ -23,7 +31,16 @@ export const requireAuth = asyncHandler(async (req, _res, next) => {
     role: user.role,
     workspace: user.workspace,
   };
+}
 
+export const requireAuth = asyncHandler(async (req, _res, next) => {
+  await authenticate(req);
+  next();
+});
+
+// Only session inspection and password rotation may use a restricted session.
+export const requireSession = asyncHandler(async (req, _res, next) => {
+  await authenticate(req, true);
   next();
 });
 

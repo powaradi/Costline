@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Plus, Trash2 } from 'lucide-react';
-import { useState } from 'react';
+import { Check, Copy, Eye, EyeOff, Plus, ShieldAlert, Trash2 } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { createUser, deleteUser, fetchUsers } from '../api/workspace';
 import { PageStateFrame } from '../components/layout/page-state-frame';
 import { Badge, Button, Card, ConfirmDialog, Input, Modal, useToast } from '../components/ui';
@@ -19,6 +19,12 @@ export function TeamPage() {
   const [password, setPassword] = useState('');
   const [formErrors, setFormErrors] = useState({});
   const [removeTarget, setRemoveTarget] = useState(null);
+  const [tempCredentials, setTempCredentials] = useState(null);
+  const [showPassword, setShowPassword] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [copyError, setCopyError] = useState('');
+  const copyTimerRef = useRef(null);
+  const resetMutationRef = useRef(null);
 
   const isAdmin = user?.role === 'admin';
   const workspaceName = isMockMode
@@ -37,6 +43,7 @@ export function TeamPage() {
       queryClient.invalidateQueries({ queryKey: ['users'] });
     },
   });
+  resetMutationRef.current = createMemberMutation.reset;
 
   const deleteMemberMutation = useMutation({
     mutationFn: (id) => deleteUser(id),
@@ -44,6 +51,32 @@ export function TeamPage() {
       queryClient.invalidateQueries({ queryKey: ['users'] });
     },
   });
+
+  const closeTempPasswordModal = useCallback(() => {
+    if (copyTimerRef.current) {
+      clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = null;
+    }
+    setTempCredentials(null);
+    setShowPassword(false);
+    setCopied(false);
+    setCopyError('');
+    resetMutationRef.current?.();
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) {
+        clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
+      setTempCredentials(null);
+      setShowPassword(false);
+      setCopied(false);
+      setCopyError('');
+      resetMutationRef.current?.();
+    };
+  }, []);
 
   if (!isAdmin) {
     return (
@@ -110,11 +143,22 @@ export function TeamPage() {
         },
       ]);
       setModalOpen(false);
-      addToast({
-        title: 'Member added',
-        message: 'Temporary password generated: TempPass2026',
-        tone: 'success',
-      });
+      if (password) {
+        addToast({
+          title: 'Member added',
+          message: `${trimmedName} added as workspace member.`,
+          tone: 'success',
+        });
+      } else {
+        setShowPassword(false);
+        setCopied(false);
+        setCopyError('');
+        setTempCredentials({
+          name: trimmedName,
+          email: normalizedEmail,
+          temporaryPassword: 'TempPass2026',
+        });
+      }
       return;
     }
 
@@ -126,13 +170,23 @@ export function TeamPage() {
       };
       const result = await createMemberMutation.mutateAsync(payload);
       setModalOpen(false);
-      addToast({
-        title: 'Member added',
-        message: result?.temporaryPassword
-          ? `Temporary password: ${result.temporaryPassword}`
-          : `${trimmedName} added as workspace member.`,
-        tone: 'success',
-      });
+      if (result?.temporaryPassword) {
+        setShowPassword(false);
+        setCopied(false);
+        setCopyError('');
+        setTempCredentials({
+          name: result?.user?.name || trimmedName,
+          email: result?.user?.email || normalizedEmail,
+          temporaryPassword: result.temporaryPassword,
+        });
+      } else {
+        createMemberMutation.reset();
+        addToast({
+          title: 'Member added',
+          message: `${trimmedName} added as workspace member.`,
+          tone: 'success',
+        });
+      }
     } catch (err) {
       if (err?.status === 422 && Array.isArray(err.details)) {
         const mapped = {};
@@ -188,12 +242,33 @@ export function TeamPage() {
     }
   };
 
+  const handleCopyTempPassword = async () => {
+    if (!tempCredentials?.temporaryPassword) return;
+    setCopyError('');
+    try {
+      if (!navigator.clipboard?.writeText) {
+        throw new Error('Clipboard API unavailable');
+      }
+      await navigator.clipboard.writeText(tempCredentials.temporaryPassword);
+      setCopied(true);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => {
+        setCopied(false);
+        copyTimerRef.current = null;
+      }, 3000);
+    } catch {
+      setCopied(false);
+      setCopyError('Unable to copy automatically. Click Show and copy it manually.');
+    }
+  };
+
   const isLoadingPage = !isMockMode && usersQuery.isLoading;
   const isErrorPage = !isMockMode && usersQuery.isError;
 
   return (
-    <PageStateFrame
-      eyebrow="08 / CLOUD FINANCE"
+    <>
+      <PageStateFrame
+        eyebrow="08 / CLOUD FINANCE"
       title="TEAM ACCESS"
       subtitle="Manage workspace members and their permissions."
       isLoading={isLoadingPage}
@@ -280,6 +355,7 @@ export function TeamPage() {
           </div>
         </Card>
       </div>
+    </PageStateFrame>
 
       <Modal
         open={modalOpen}
@@ -337,6 +413,116 @@ export function TeamPage() {
         </form>
       </Modal>
 
+      <Modal
+        open={Boolean(tempCredentials)}
+        onClose={closeTempPasswordModal}
+        title="Temporary Password"
+        footer={
+          <Button variant="primary" onClick={closeTempPasswordModal}>
+            Done
+          </Button>
+        }
+      >
+        {tempCredentials && (
+          <div className="flex flex-col gap-4">
+            <div className="border-[2px] border-border bg-surface-2 p-3 flex flex-col gap-1">
+              <div className="font-display font-black text-base text-text">
+                {tempCredentials.name}
+              </div>
+              <div className="font-mono text-xs text-text/80">{tempCredentials.email}</div>
+            </div>
+
+            <div className="border-[2px] border-border bg-accent/20 p-3 flex items-start gap-2.5">
+              <ShieldAlert
+                className="h-5 w-5 text-text shrink-0 mt-0.5"
+                strokeWidth={2}
+                strokeLinecap="square"
+                strokeLinejoin="miter"
+                aria-hidden="true"
+              />
+              <p className="font-body text-sm text-text">
+                Share this temporary password with the member securely. It will not be shown again
+                after you close this dialog.
+              </p>
+            </div>
+
+            <div className="flex flex-col sm:flex-row sm:items-end gap-2">
+              <Input
+                label="Temporary Password"
+                type={showPassword ? 'text' : 'password'}
+                readOnly
+                value={tempCredentials.temporaryPassword}
+                wrapperClassName="flex-1"
+                className="mono-num select-all"
+              />
+              <div className="flex items-center gap-2 shrink-0">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  className="border-[2px] shadow-hard-sm"
+                  aria-pressed={showPassword}
+                  onClick={() => setShowPassword((prev) => !prev)}
+                >
+                  {showPassword ? (
+                    <>
+                      <EyeOff
+                        className="h-4 w-4"
+                        strokeWidth={2}
+                        strokeLinecap="square"
+                        strokeLinejoin="miter"
+                        aria-hidden="true"
+                      />
+                      <span>Hide</span>
+                    </>
+                  ) : (
+                    <>
+                      <Eye
+                        className="h-4 w-4"
+                        strokeWidth={2}
+                        strokeLinecap="square"
+                        strokeLinejoin="miter"
+                        aria-hidden="true"
+                      />
+                      <span>Show</span>
+                    </>
+                  )}
+                </Button>
+                <Button type="button" variant="secondary" onClick={handleCopyTempPassword}>
+                  {copied ? (
+                    <>
+                      <Check
+                        className="h-4 w-4"
+                        strokeWidth={2}
+                        strokeLinecap="square"
+                        strokeLinejoin="miter"
+                        aria-hidden="true"
+                      />
+                      <span>Copied</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy
+                        className="h-4 w-4"
+                        strokeWidth={2}
+                        strokeLinecap="square"
+                        strokeLinejoin="miter"
+                        aria-hidden="true"
+                      />
+                      <span>Copy</span>
+                    </>
+                  )}
+                </Button>
+              </div>
+            </div>
+
+            <div role="status" aria-live="polite" className="min-h-[1.25rem] font-mono text-xs">
+              {copied && <span className="text-success font-semibold">Copied</span>}
+              {!copied && copyError && <span className="text-danger">{copyError}</span>}
+            </div>
+          </div>
+        )}
+      </Modal>
+
       <ConfirmDialog
         open={Boolean(removeTarget)}
         onClose={() => setRemoveTarget(null)}
@@ -346,6 +532,6 @@ export function TeamPage() {
         loading={deleteMemberMutation.isPending}
         onConfirm={handleConfirmDelete}
       />
-    </PageStateFrame>
+    </>
   );
 }

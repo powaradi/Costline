@@ -15,6 +15,62 @@ afterAll(async () => {
 });
 
 describe('Security Controls', () => {
+  it('A5-01 blocks workspace APIs until a temporary password is replaced and the member signs in again', async () => {
+    const admin = request.agent(app);
+    await admin.post('/api/v1/auth/register').send({
+      name: 'Test Admin',
+      workspaceName: 'Rotation',
+      email: 'admin@example.test',
+      password: 'AdminTest123',
+    }).expect(201);
+    const email = 'rotation@example.test';
+    const invite = await admin.post('/api/v1/users').send({ name: 'Member', email }).expect(201);
+    const currentPassword = invite.body.data.temporaryPassword;
+    const member = request.agent(app);
+    const login = (password) => member.post('/api/v1/auth/login').send({ email, password });
+    await login(currentPassword).expect(200);
+    const me = await member.get('/api/v1/auth/me').expect(200);
+    expect(me.body.data.user.mustChangePassword).toBe(true);
+
+    const expectBlocked = async (req) => {
+      const res = await req.expect(403);
+      expect(res.body.error).toMatchObject({
+        code: 'PASSWORD_CHANGE_REQUIRED',
+        message: expect.any(String),
+      });
+    };
+    for (const path of [
+      'workspace/settings', 'analytics/summary', 'projects', 'costs', 'budgets',
+      'alerts', 'savings', 'reports/monthly.csv', 'users',
+    ]) {
+      await expectBlocked(member.get(`/api/v1/${path}`));
+    }
+    await expectBlocked(member.post('/api/v1/demo/seed'));
+    await expectBlocked(member.post('/api/v1/costs').send({}));
+    await member.post('/api/v1/auth/logout').expect(200);
+    await member.get('/api/v1/auth/me').expect(401);
+    await login(currentPassword).expect(200);
+
+    const newPassword = 'ChangedTest456';
+    await member.post('/api/v1/auth/change-password')
+      .send({ currentPassword: 'WrongTest123', newPassword }).expect(400);
+    await member.post('/api/v1/auth/change-password')
+      .send({ currentPassword, newPassword: 'short' }).expect(422);
+    const unchanged = await member.get('/api/v1/auth/me').expect(200);
+    expect(unchanged.body.data.user.mustChangePassword).toBe(true);
+    await expectBlocked(member.get('/api/v1/workspace/settings'));
+
+    await member.post('/api/v1/auth/change-password').send({ currentPassword, newPassword }).expect(200);
+    await member.get('/api/v1/workspace/settings').expect(401);
+    await login(currentPassword).expect(401);
+    const restored = await login(newPassword).expect(200);
+    expect(restored.body.data.user.mustChangePassword).toBe(false);
+    await member.get('/api/v1/workspace/settings').expect(200);
+    await member.get('/api/v1/analytics/summary').expect(200);
+    const denied = await member.get('/api/v1/users').expect(403);
+    expect(denied.body.error.code).toBe('FORBIDDEN');
+  });
+
   it('revokes JWT tokenVersion server-side on logout even if raw cookie is replayed', async () => {
     const regRes = await request(app).post('/api/v1/auth/register').send({
       name: 'Asha Rao',

@@ -7,17 +7,14 @@ import { z } from 'zod';
 import { applyServerErrors } from '../api/client';
 import { Button, Input, useToast } from '../components/ui';
 import { useAuth } from '../features/auth/auth-context';
+import { clientPasswordSchema } from '../features/auth/password-schema';
 import { useTheme } from '../hooks/use-theme';
 
 const registerSchema = z.object({
   name: z.string().trim().min(1, 'Your name is required'),
   workspaceName: z.string().trim().min(1, 'Workspace name is required'),
   email: z.string().trim().email('Enter a valid email address'),
-  password: z
-    .string()
-    .min(8, 'Password must be at least 8 characters')
-    .regex(/[a-zA-Z]/, 'Password must include a letter')
-    .regex(/\d/, 'Password must include a number'),
+  password: clientPasswordSchema,
 });
 
 const ICON_PROPS = {

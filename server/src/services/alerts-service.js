@@ -22,7 +22,7 @@ function formatAlert(alert) {
     project:
       alert.project && alert.project._id
         ? { id: alert.project._id.toString(), name: alert.project.name }
-        : alert.project.toString(),
+        : alert.project?.toString() ?? null,
     type: alert.type,
     severity: alert.severity,
     message: alert.message,
@@ -238,7 +238,7 @@ export async function listAlerts(workspaceId, { status, type, page, limit }) {
 
   const [alerts, total] = await Promise.all([
     Alert.find(filter)
-      .populate('project', 'name')
+      .populate({ path: 'project', select: 'name', match: { workspace: workspaceId } })
       .sort({ createdAt: -1 })
       .skip(skip)
       .limit(limit)
@@ -262,7 +262,7 @@ export async function acknowledgeAlert(workspaceId, alertId) {
     { $set: { status: 'acknowledged' } },
     { new: true }
   )
-    .populate('project', 'name')
+    .populate({ path: 'project', select: 'name', match: { workspace: workspaceId } })
     .lean();
 
   if (!alert) {

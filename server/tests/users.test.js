@@ -36,6 +36,7 @@ describe('Users endpoints (admin only)', () => {
     });
 
     expect(createRes.status).toBe(201);
+    expect(createRes.headers['cache-control']).toBe('no-store');
     expect(createRes.body.data.user).toMatchObject({
       name: 'Dev Member',
       email: 'member@acme.in',
@@ -47,6 +48,11 @@ describe('Users endpoints (admin only)', () => {
     expect(listRes.status).toBe(200);
     expect(listRes.body.data).toHaveLength(2);
     expect(listRes.body.meta).toMatchObject({ page: 1, limit: 20, total: 2 });
+    for (const userRecord of listRes.body.data) {
+      expect(userRecord).not.toHaveProperty('password');
+      expect(userRecord).not.toHaveProperty('passwordHash');
+      expect(userRecord).not.toHaveProperty('temporaryPassword');
+    }
 
     const memberAgent = request.agent(app);
     const loginRes = await memberAgent.post('/api/v1/auth/login').send({

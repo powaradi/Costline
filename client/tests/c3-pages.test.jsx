@@ -243,7 +243,7 @@ describe('TASK C3: Remaining Pages API Integration', () => {
     renderAppRoute('/app/alerts');
 
     expect(await screen.findByText('BigQuery backfill spike')).toBeInTheDocument();
-    expect(screen.getByLabelText('1 open alerts')).toBeInTheDocument();
+    expect(await screen.findByLabelText('1 open alerts')).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: /Acknowledge/i }));
 
@@ -543,5 +543,223 @@ describe('TASK C3: Remaining Pages API Integration', () => {
     const removeDialog = screen.getByRole('dialog');
     await user.click(within(removeDialog).getByRole('button', { name: /^Remove$/i }));
     await waitFor(() => expect(deleteSpy).toHaveBeenCalledWith('/users/usr-2'));
+  });
+
+  it('validates Settings thresholds and Savings modal form + delete flow', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(apiClient, 'get').mockImplementation((url) => {
+      if (url === '/auth/me') return Promise.resolve({ data: { data: { user: ADMIN_USER } } });
+      if (url === '/alerts/count') return Promise.resolve({ data: { data: { count: 0 } } });
+      if (url === '/workspace/settings') {
+        return Promise.resolve({
+          data: { data: { spikeAlertMultiplier: 2, spikeAlertMinimumAmount: 1847.85 } },
+        });
+      }
+      if (url === '/projects') {
+        return Promise.resolve({ data: { data: [{ id: 'p1', name: 'web-app' }] } });
+      }
+      if (url === '/savings') {
+        return Promise.resolve({
+          data: {
+            data: [
+              { id: 'sav-1', project: { id: 'p1', name: 'web-app' }, title: 'Idle EBS cleanup', description: 'Old snaps', estimatedMonthlySaving: 1200, status: 'open' },
+            ],
+            meta: { total: 1, page: 1, limit: 100, totalPages: 1 },
+          },
+        });
+      }
+      if (url === '/savings/summary') {
+        return Promise.resolve({ data: { data: { open: 1200, inProgress: 0, done: 0, total: 1200 } } });
+      }
+      return Promise.reject(new Error(`Unexpected GET ${url}`));
+    });
+
+    const postSpy = vi.spyOn(apiClient, 'post').mockResolvedValue({
+      data: {
+        data: {
+          saving: { id: 'sav-2', project: { id: 'p1', name: 'web-app' }, title: 'Spot nodes', estimatedMonthlySaving: 3500, status: 'open' },
+        },
+      },
+    });
+    const deleteSpy = vi.spyOn(apiClient, 'delete').mockResolvedValue({
+      data: { data: { message: 'Saving deleted successfully' } },
+    });
+
+    renderAppRoute('/app/settings');
+    const primaryNav = await screen.findByRole('navigation', { name: 'Primary' });
+
+    // Settings validation blocks multiplier > 20
+    const multInput = await screen.findByLabelText(/Spike Multiplier/i);
+    await waitFor(() => expect(multInput).toHaveValue(2));
+    await user.clear(multInput);
+    await user.type(multInput, '25');
+    await user.click(screen.getByRole('button', { name: /Save Changes/i }));
+    expect(await screen.findByText(/Enter a multiplier between 1 and 20/i)).toBeInTheDocument();
+
+    // Navigate to Savings -> validate modal form, create idea, and delete existing idea
+    await user.click(within(primaryNav).getByRole('link', { name: /^Savings$/i }));
+    await user.click(await screen.findByRole('button', { name: /Add Idea/i }));
+
+    const modal = screen.getByRole('dialog');
+    await user.type(within(modal).getByLabelText(/Estimated Monthly Saving/i), '10.123');
+    await user.click(within(modal).getByRole('button', { name: /Save idea/i }));
+
+    expect(await within(modal).findByText(/Title is required/i)).toBeInTheDocument();
+    expect(within(modal).getByText(/max 2 decimals/i)).toBeInTheDocument();
+    expect(postSpy).not.toHaveBeenCalled();
+
+    await user.type(within(modal).getByLabelText(/^Title/i), 'Spot nodes');
+    const amtInput = within(modal).getByLabelText(/Estimated Monthly Saving/i);
+    await user.clear(amtInput);
+    await user.type(amtInput, '3500');
+    await user.click(within(modal).getByRole('button', { name: /Save idea/i }));
+
+    await waitFor(() => {
+      expect(postSpy).toHaveBeenCalledWith(
+        '/savings',
+        expect.objectContaining({
+          project: 'p1',
+          title: 'Spot nodes',
+          estimatedMonthlySaving: 3500,
+          status: 'open',
+        })
+      );
+    });
+
+    await user.click(screen.getByRole('button', { name: /Delete Idle EBS cleanup/i }));
+    const confirmDialog = screen.getByRole('dialog');
+    await user.click(within(confirmDialog).getByRole('button', { name: /^Delete$/i }));
+    await waitFor(() => expect(deleteSpy).toHaveBeenCalledWith('/savings/sav-1'));
+  });
+
+  it('shows masked temporary password dialog for auto-generated member with Show/Copy/Done & Escape clear, and skips it for manual password', async () => {
+    const user = userEvent.setup();
+    const writeTextSpy = vi
+      .spyOn(navigator.clipboard, 'writeText')
+      .mockResolvedValue(undefined);
+
+    vi.spyOn(apiClient, 'get').mockImplementation((url) => {
+      if (url === '/auth/me') return Promise.resolve({ data: { data: { user: ADMIN_USER } } });
+      if (url === '/alerts/count') return Promise.resolve({ data: { data: { count: 0 } } });
+      if (url === '/users') {
+        return Promise.resolve({
+          data: {
+            data: [{ id: 'usr-1', name: 'Asha Rao', email: 'asha@acme.in', role: 'admin', createdAt: '2026-12-01' }],
+            meta: { total: 1, page: 1, limit: 100, totalPages: 1 },
+          },
+        });
+      }
+      return Promise.reject(new Error(`Unexpected GET ${url}`));
+    });
+
+    const postSpy = vi
+      .spyOn(apiClient, 'post')
+      .mockResolvedValueOnce({
+        data: {
+          data: {
+            user: { id: 'usr-2', name: 'Kavya Sharma', email: 'kavya@acme.in', role: 'member' },
+            temporaryPassword: 'GeneratedPass1A',
+          },
+        },
+      })
+      .mockResolvedValueOnce({
+        data: {
+          data: {
+            user: { id: 'usr-3', name: 'Manual User', email: 'manual@acme.in', role: 'member' },
+          },
+        },
+      });
+
+    const { unmount } = renderAppRoute('/app/team');
+    expect(await screen.findByText('asha@acme.in')).toBeInTheDocument();
+
+    // 1. Auto-generated password -> opens Temporary Password dialog
+    await user.click(screen.getByRole('button', { name: /Invite/i }));
+    const inviteDialog = screen.getByRole('dialog');
+    await user.type(within(inviteDialog).getByLabelText(/^Name/i), 'Kavya Sharma');
+    await user.type(within(inviteDialog).getByLabelText(/^Email/i), 'kavya@acme.in');
+    await user.click(within(inviteDialog).getByRole('button', { name: /Create member/i }));
+
+    await waitFor(() => {
+      expect(postSpy).toHaveBeenNthCalledWith(1, '/users', {
+        name: 'Kavya Sharma',
+        email: 'kavya@acme.in',
+      });
+    });
+
+    const tempDialog = await screen.findByRole('dialog', { name: /Temporary Password/i });
+    expect(within(tempDialog).getByText('Kavya Sharma')).toBeInTheDocument();
+    expect(within(tempDialog).getByText('kavya@acme.in')).toBeInTheDocument();
+    expect(within(tempDialog).getByText(/will not be shown again/i)).toBeInTheDocument();
+
+    // Hidden by default -> Show toggles to text -> Hide toggles back to password
+    const pwdInput = within(tempDialog).getByLabelText(/^Temporary Password$/i);
+    expect(pwdInput).toHaveAttribute('type', 'password');
+    expect(pwdInput).toHaveValue('GeneratedPass1A');
+
+    await user.click(within(tempDialog).getByRole('button', { name: /^Show$/i }));
+    expect(pwdInput).toHaveAttribute('type', 'text');
+
+    await user.click(within(tempDialog).getByRole('button', { name: /^Hide$/i }));
+    expect(pwdInput).toHaveAttribute('type', 'password');
+
+    // Copy calls clipboard and announces 'Copied' via aria-live status
+    await user.click(within(tempDialog).getByRole('button', { name: /^Copy$/i }));
+    expect(writeTextSpy).toHaveBeenCalledWith('GeneratedPass1A');
+    const liveStatus = within(tempDialog).getByRole('status');
+    expect(liveStatus).toHaveAttribute('aria-live', 'polite');
+    expect(liveStatus).toHaveTextContent('Copied');
+
+    // Closing with Done removes dialog & password from DOM
+    await user.click(within(tempDialog).getByRole('button', { name: /^Done$/i }));
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: /Temporary Password/i })).not.toBeInTheDocument();
+      expect(screen.queryByDisplayValue('GeneratedPass1A')).not.toBeInTheDocument();
+    });
+
+    // 2. Manual password path -> does NOT open Temporary Password dialog
+    await user.click(screen.getByRole('button', { name: /Invite/i }));
+    const manualDialog = screen.getByRole('dialog', { name: /Invite Workspace Member/i });
+    await user.type(within(manualDialog).getByLabelText(/^Name/i), 'Manual User');
+    await user.type(within(manualDialog).getByLabelText(/^Email/i), 'manual@acme.in');
+    await user.type(within(manualDialog).getByLabelText(/Temporary Password/i), 'ManualPass1');
+    await user.click(within(manualDialog).getByRole('button', { name: /Create member/i }));
+
+    await waitFor(() => {
+      expect(postSpy).toHaveBeenNthCalledWith(2, '/users', {
+        name: 'Manual User',
+        email: 'manual@acme.in',
+        password: 'ManualPass1',
+      });
+    });
+    expect(screen.queryByRole('dialog', { name: /Temporary Password/i })).not.toBeInTheDocument();
+    expect(await screen.findByText(/Manual User added as workspace member/i)).toBeInTheDocument();
+
+    // 3. Verify Escape key closes dialog and clears temporary password
+    postSpy.mockResolvedValueOnce({
+      data: {
+        data: {
+          user: { id: 'usr-4', name: 'Esc Test', email: 'esc@acme.in', role: 'member' },
+          temporaryPassword: 'EscTempPass1',
+        },
+      },
+    });
+    await user.click(screen.getByRole('button', { name: /Invite/i }));
+    const escInvite = screen.getByRole('dialog', { name: /Invite Workspace Member/i });
+    await user.type(within(escInvite).getByLabelText(/^Name/i), 'Esc Test');
+    await user.type(within(escInvite).getByLabelText(/^Email/i), 'esc@acme.in');
+    await user.click(within(escInvite).getByRole('button', { name: /Create member/i }));
+
+    const escTempDialog = await screen.findByRole('dialog', { name: /Temporary Password/i });
+    const doneBtn = within(escTempDialog).getByRole('button', { name: /^Done$/i });
+    doneBtn.focus();
+    await user.keyboard('{Escape}');
+
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: /Temporary Password/i })).not.toBeInTheDocument();
+      expect(screen.queryByDisplayValue('EscTempPass1')).not.toBeInTheDocument();
+    });
+
+    unmount();
   });
 });

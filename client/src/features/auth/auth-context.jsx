@@ -88,6 +88,24 @@ export function AuthProvider({ children }) {
     },
   });
 
+  const changePasswordMutation = useMutation({
+    mutationFn: async ({ currentPassword, newPassword }) => {
+      const res = await apiClient.post('/auth/change-password', {
+        currentPassword,
+        newPassword,
+      });
+      return res.data?.data;
+    },
+  });
+
+  const clearAuthSession = useCallback(() => {
+    queryClient.setQueryData(AUTH_ME_QUERY_KEY, null);
+    queryClient.removeQueries({
+      predicate: (query) => query.queryKey[0] !== 'auth',
+    });
+    changePasswordMutation.reset();
+  }, [queryClient, changePasswordMutation]);
+
   const login = useCallback(
     async (values) => {
       if (USE_MOCKS) {
@@ -123,6 +141,17 @@ export function AuthProvider({ children }) {
     navigate('/login', { replace: true });
   }, [logoutMutation, navigate]);
 
+  const changePassword = useCallback(
+    async ({ currentPassword, newPassword }) => {
+      if (USE_MOCKS) {
+        await new Promise((r) => setTimeout(r, 150));
+        return { message: 'Password changed. Please log in again.' };
+      }
+      return changePasswordMutation.mutateAsync({ currentPassword, newPassword });
+    },
+    [changePasswordMutation]
+  );
+
   const user = useMemo(
     () =>
       USE_MOCKS
@@ -142,9 +171,13 @@ export function AuthProvider({ children }) {
       login,
       register,
       logout,
+      changePassword,
+      clearAuthSession,
+      resetChangePasswordState: changePasswordMutation.reset,
       isLoggingIn: loginMutation.isPending,
       isRegistering: registerMutation.isPending,
       isLoggingOut: logoutMutation.isPending,
+      isChangingPassword: changePasswordMutation.isPending,
     }),
     [
       user,
@@ -156,9 +189,13 @@ export function AuthProvider({ children }) {
       login,
       register,
       logout,
+      changePassword,
+      clearAuthSession,
+      changePasswordMutation.reset,
       loginMutation.isPending,
       registerMutation.isPending,
       logoutMutation.isPending,
+      changePasswordMutation.isPending,
     ]
   );
 

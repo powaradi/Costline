@@ -72,6 +72,16 @@ export async function getSummary(workspaceId, month) {
           month,
         },
       },
+      // Older project deletions may have left budgets behind.
+      {
+        $lookup: {
+          from: Project.collection.name,
+          localField: 'project',
+          foreignField: '_id',
+          as: 'budgetProject',
+        },
+      },
+      { $match: { 'budgetProject.workspace': workspaceObjectId } },
       {
         $group: {
           _id: null,

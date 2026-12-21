@@ -2,6 +2,7 @@ import { AlertTriangle, RefreshCw } from 'lucide-react';
 import { Navigate, Outlet, useLocation } from 'react-router-dom';
 import { useAuth } from '../../features/auth/auth-context';
 import { Button, PageSkeleton } from '../ui';
+import { ChangePasswordModal } from './change-password-modal';
 
 export function AuthSessionState({ isLoading, isError, error, onRetry }) {
   if (isLoading) {
@@ -77,6 +78,10 @@ export function ProtectedRoute({ children }) {
 
   if (!user) {
     return <Navigate to="/login" replace state={{ from: location }} />;
+  }
+
+  if (user.mustChangePassword) {
+    return <ChangePasswordModal open mandatory />;
   }
 
   return children || <Outlet />;

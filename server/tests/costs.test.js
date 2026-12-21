@@ -40,6 +40,27 @@ async function setupWorkspace(email = 'admin@acme.in', workspaceName = 'Acme Clo
 }
 
 describe('Costs endpoints & CSV import', () => {
+  it('A3-03 rejects an unterminated quoted notes field during CSV dry run', async () => {
+    const { agent } = await setupWorkspace();
+    const csv = [
+      'date,provider,service,project,environment,amount,notes',
+      '2024-01-01,AWS,EC2,Core API,prod,10,"abc"',
+    ].join('\n');
+    const upload = (text, dryRun) =>
+      agent
+        .post(`/api/v1/costs/import?dryRun=${dryRun}`)
+        .attach('file', Buffer.from(text), { filename: 'test.csv', contentType: 'text/csv' });
+
+    const control = await upload(csv, true).expect(200);
+    expect(control.body.data).toMatchObject({ valid: 1, invalid: 0, imported: 0 });
+    for (const dryRun of [true, false]) {
+      const malformed = await upload(csv.slice(0, -1), dryRun).expect(400);
+      expect(malformed.body.error.code).toBe('INVALID_CSV_QUOTES');
+    }
+    const costs = await agent.get('/api/v1/costs').expect(200);
+    expect(costs.body.meta.total).toBe(0);
+  });
+
   it('supports CRUD, prevents deleting project with costs (409), and isolates workspaces (404)', async () => {
     const { agent: agentA, coreApiId } = await setupWorkspace('adminA@acme.in', 'Workspace A');
     const { agent: agentB, coreApiId: projectBId } = await setupWorkspace(

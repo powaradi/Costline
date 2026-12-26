@@ -7,6 +7,7 @@
 ![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-3.4-38B2AC?style=flat-square&logo=tailwind-css&logoColor=white)
 ![Tests](https://img.shields.io/badge/Server%20Tests-64%2F64%20Passed-1F6F5B?style=flat-square)
 ![Client Tests](https://img.shields.io/badge/Client%20Tests-28%2F28%20Passed-1F6F5B?style=flat-square)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 **COSTLINE** is a full-stack MERN cloud cost tracking, budgeting, and FinOps ledger built for small engineering teams operating in **INR (`₹`)**.
 
@@ -423,3 +424,12 @@ Genuine future improvements remaining beyond the current codebase:
    - Add an external rate-limit store (e.g., Redis) for horizontal multi-instance deployments (`A5-02`) and test breaking-major dependency upgrades in an isolated branch.
 4. **Bundle Optimization & Multi-Currency:** Introduce route-level code splitting (`React.lazy` / manual chunks) to eliminate the Vite `>500 kB` chunk warning, and add configurable workspace currency/FX support.
 5. **Workspace Profile Editing & Immediate Re-evaluation:** Allow admins to update workspace name and optionally trigger alert re-evaluation after spike rule changes.
+
+---
+
+## License
+
+This project is licensed under the MIT License.
+See the [LICENSE](LICENSE) file for details.
+
+Copyright (c) 2026 Aditya Powar.
